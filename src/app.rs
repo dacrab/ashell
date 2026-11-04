@@ -550,8 +550,8 @@ impl App {
                 modules::notifications::Action::Show(task) => {
                     let position = self.notifications.toast_position();
                     // Double width gives the card a runway to fully exit on slide-out.
-                    let card_width = crate::components::MenuSize::Medium.size() as u32;
-                    let width = card_width * 2;
+                    let card_width = crate::components::settings_card_width();
+                    let width = (card_width * 2.0).ceil() as u32;
                     Task::batch(vec![
                         task.map(Message::Notifications),
                         self.outputs.show_toast_layer(width, position),

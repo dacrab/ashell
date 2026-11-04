@@ -4,7 +4,9 @@ use crate::{
     components::icons::{StaticIcon, icon, icon_button},
     components::scrollable,
     components::slide::{self, SlideDirection, slide},
-    components::{ButtonHierarchy, ButtonKind, ButtonSize, MenuSize, styled_button},
+    components::{
+        ButtonHierarchy, ButtonKind, ButtonSize, MenuSize, settings_card_width, styled_button,
+    },
     config::{NotificationsModuleConfig, Surface, ToastPosition},
     services::{
         ReadOnlyService, ServiceEvent, compositor, connection_pid,
@@ -1028,7 +1030,10 @@ impl Notifications {
             ToastPosition::TopCenter => SlideDirection::Up,
             ToastPosition::BottomCenter => SlideDirection::Down,
         };
-        let card_width = MenuSize::Medium.size();
+        let card_width = settings_card_width();
+        // The container adds its own inset, so widen it to keep the card itself
+        // the same size as the quick-settings card.
+        let toast_width = card_width + space.sm * 2.0;
         // A toast is alone on its surface, so it publishes its own blur region.
         let (blur_enabled, card_radius) =
             use_theme(|t| (t.surface(Surface::Notifications).blur, t.radius.lg));
@@ -1043,7 +1048,7 @@ impl Notifications {
                 toast_column = toast_column.push(
                     collapsible(
                         !is_collapsing,
-                        slide(!is_dismissing, slide_direction, card_width, {
+                        slide(!is_dismissing, slide_direction, toast_width, {
                             let card = self.notification_card(
                                 notification,
                                 Message::DismissToast(notification.id),
@@ -1080,7 +1085,7 @@ impl Notifications {
 
         let toast_content = sensor(
             container(toast_column)
-                .width(MenuSize::Medium)
+                .width(Length::Fixed(toast_width))
                 .padding(space.sm),
         )
         .on_resize(Message::ToastResized);

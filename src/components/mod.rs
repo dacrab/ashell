@@ -23,7 +23,7 @@ pub use button::*;
 pub use centerbox::*;
 pub use collapsible::collapsible;
 pub use format_indicator::*;
-pub use menu::MenuSize;
+pub use menu::{MenuSize, settings_card_width};
 pub use menu_wrapper::*;
 pub use module_group::*;
 pub use module_item::*;

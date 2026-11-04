@@ -301,6 +301,13 @@ impl MenuSize {
     }
 }
 
+/// Total width of the settings quick-menu card, including the inset that
+/// `menu_wrapper` adds around compact menu content. Panels that should line up
+/// with the quick menu can use this instead of a fixed [`MenuSize`].
+pub fn settings_card_width() -> f32 {
+    use_theme(|t| t.menu.settings_width * t.scale_factor as f32 + t.space.sm * 2.0)
+}
+
 impl From<MenuSize> for Length {
     fn from(value: MenuSize) -> Self {
         Length::Fixed(value.size())

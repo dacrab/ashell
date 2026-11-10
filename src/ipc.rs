@@ -26,12 +26,8 @@ const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
 /// IPC command that can be sent to the daemon.
 #[derive(Subcommand, Debug, Clone)]
 pub enum IpcCommand {
-    /// Toggle bar visibility, or force it with `true`/`false`
-    ToggleVisibility {
-        /// Force the bar shown (`true`) or hidden (`false`) instead of toggling.
-        #[arg(value_parser = clap::builder::BoolishValueParser::new())]
-        state: Option<bool>,
-    },
+    /// Toggle bar visibility
+    ToggleVisibility,
     VolumeUp {
         #[arg(long)]
         no_osd: bool,
@@ -41,9 +37,6 @@ pub enum IpcCommand {
         no_osd: bool,
     },
     VolumeToggleMute {
-        /// Force mute (`true`) or unmute (`false`) instead of toggling.
-        #[arg(value_parser = clap::builder::BoolishValueParser::new())]
-        state: Option<bool>,
         #[arg(long)]
         no_osd: bool,
     },
@@ -56,9 +49,6 @@ pub enum IpcCommand {
         no_osd: bool,
     },
     MicrophoneToggleMute {
-        /// Force mute (`true`) or unmute (`false`) instead of toggling.
-        #[arg(value_parser = clap::builder::BoolishValueParser::new())]
-        state: Option<bool>,
         #[arg(long)]
         no_osd: bool,
     },
@@ -71,16 +61,53 @@ pub enum IpcCommand {
         no_osd: bool,
     },
     ToggleAirplaneMode {
-        /// Force airplane mode on (`true`) or off (`false`) instead of toggling.
-        #[arg(value_parser = clap::builder::BoolishValueParser::new())]
-        state: Option<bool>,
         #[arg(long)]
         no_osd: bool,
     },
     ToggleIdleInhibitor {
-        /// Force the inhibitor on (`true`) or off (`false`) instead of toggling.
-        #[arg(value_parser = clap::builder::BoolishValueParser::new())]
-        state: Option<bool>,
+        #[arg(long)]
+        no_osd: bool,
+    },
+    /// Show (`true`) or hide (`false`) the bar
+    SetVisibility {
+        // `bool` fields default to `ArgAction::SetTrue`, which is invalid for
+        // a positional; make it a required value explicitly.
+        #[arg(value_parser = clap::builder::BoolishValueParser::new(), action = clap::ArgAction::Set)]
+        state: bool,
+    },
+    /// Mute (`true`) or unmute (`false`) the sink
+    VolumeSetMute {
+        // `bool` fields default to `ArgAction::SetTrue`, which is invalid for
+        // a positional; make it a required value explicitly.
+        #[arg(value_parser = clap::builder::BoolishValueParser::new(), action = clap::ArgAction::Set)]
+        state: bool,
+        #[arg(long)]
+        no_osd: bool,
+    },
+    /// Mute (`true`) or unmute (`false`) the source
+    MicrophoneSetMute {
+        // `bool` fields default to `ArgAction::SetTrue`, which is invalid for
+        // a positional; make it a required value explicitly.
+        #[arg(value_parser = clap::builder::BoolishValueParser::new(), action = clap::ArgAction::Set)]
+        state: bool,
+        #[arg(long)]
+        no_osd: bool,
+    },
+    /// Turn airplane mode on (`true`) or off (`false`)
+    SetAirplaneMode {
+        // `bool` fields default to `ArgAction::SetTrue`, which is invalid for
+        // a positional; make it a required value explicitly.
+        #[arg(value_parser = clap::builder::BoolishValueParser::new(), action = clap::ArgAction::Set)]
+        state: bool,
+        #[arg(long)]
+        no_osd: bool,
+    },
+    /// Turn the idle inhibitor on (`true`) or off (`false`)
+    SetIdleInhibitor {
+        // `bool` fields default to `ArgAction::SetTrue`, which is invalid for
+        // a positional; make it a required value explicitly.
+        #[arg(value_parser = clap::builder::BoolishValueParser::new(), action = clap::ArgAction::Set)]
+        state: bool,
         #[arg(long)]
         no_osd: bool,
     },
@@ -93,28 +120,34 @@ pub enum IpcCommand {
 impl IpcCommand {
     pub fn no_osd(&self) -> bool {
         match self {
-            IpcCommand::ToggleVisibility { .. } | IpcCommand::LoadConfig { .. } => false,
+            IpcCommand::ToggleVisibility
+            | IpcCommand::SetVisibility { .. }
+            | IpcCommand::LoadConfig { .. } => false,
             IpcCommand::VolumeUp { no_osd }
             | IpcCommand::VolumeDown { no_osd }
-            | IpcCommand::VolumeToggleMute { no_osd, .. }
+            | IpcCommand::VolumeToggleMute { no_osd }
             | IpcCommand::MicrophoneUp { no_osd }
             | IpcCommand::MicrophoneDown { no_osd }
-            | IpcCommand::MicrophoneToggleMute { no_osd, .. }
+            | IpcCommand::MicrophoneToggleMute { no_osd }
             | IpcCommand::BrightnessUp { no_osd }
             | IpcCommand::BrightnessDown { no_osd }
-            | IpcCommand::ToggleAirplaneMode { no_osd, .. }
-            | IpcCommand::ToggleIdleInhibitor { no_osd, .. } => *no_osd,
+            | IpcCommand::ToggleAirplaneMode { no_osd }
+            | IpcCommand::ToggleIdleInhibitor { no_osd }
+            | IpcCommand::VolumeSetMute { no_osd, .. }
+            | IpcCommand::MicrophoneSetMute { no_osd, .. }
+            | IpcCommand::SetAirplaneMode { no_osd, .. }
+            | IpcCommand::SetIdleInhibitor { no_osd, .. } => *no_osd,
         }
     }
 
-    /// The state the command forces, or `None` when it toggles.
-    pub fn state(&self) -> Option<bool> {
+    /// The forced state of the `set-*` commands, if any.
+    fn state(&self) -> Option<bool> {
         match self {
-            IpcCommand::ToggleVisibility { state }
-            | IpcCommand::VolumeToggleMute { state, .. }
-            | IpcCommand::MicrophoneToggleMute { state, .. }
-            | IpcCommand::ToggleAirplaneMode { state, .. }
-            | IpcCommand::ToggleIdleInhibitor { state, .. } => *state,
+            IpcCommand::SetVisibility { state }
+            | IpcCommand::VolumeSetMute { state, .. }
+            | IpcCommand::MicrophoneSetMute { state, .. }
+            | IpcCommand::SetAirplaneMode { state, .. }
+            | IpcCommand::SetIdleInhibitor { state, .. } => Some(*state),
             _ => None,
         }
     }
@@ -125,7 +158,7 @@ const NO_OSD_SUFFIX: &str = "?no-osd";
 impl fmt::Display for IpcCommand {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let base = match self {
-            IpcCommand::ToggleVisibility { .. } => "toggle-visibility",
+            IpcCommand::ToggleVisibility => "toggle-visibility",
             IpcCommand::VolumeUp { .. } => "volume-up",
             IpcCommand::VolumeDown { .. } => "volume-down",
             IpcCommand::VolumeToggleMute { .. } => "volume-toggle-mute",
@@ -136,6 +169,11 @@ impl fmt::Display for IpcCommand {
             IpcCommand::BrightnessDown { .. } => "brightness-down",
             IpcCommand::ToggleAirplaneMode { .. } => "toggle-airplane-mode",
             IpcCommand::ToggleIdleInhibitor { .. } => "toggle-idle-inhibitor",
+            IpcCommand::SetVisibility { .. } => "set-visibility",
+            IpcCommand::VolumeSetMute { .. } => "volume-set-mute",
+            IpcCommand::MicrophoneSetMute { .. } => "microphone-set-mute",
+            IpcCommand::SetAirplaneMode { .. } => "set-airplane-mode",
+            IpcCommand::SetIdleInhibitor { .. } => "set-idle-inhibitor",
             IpcCommand::LoadConfig { .. } => "load-config",
         };
         write!(f, "{base}")?;
@@ -152,15 +190,16 @@ impl fmt::Display for IpcCommand {
     }
 }
 
-/// Parse the optional `true`/`false` argument shared by the toggle commands.
-fn parse_state(name: &str, rest: Option<&str>) -> Result<Option<bool>> {
-    match rest {
-        None => Ok(None),
-        Some(value) => match value.to_ascii_lowercase().as_str() {
-            "true" | "yes" | "on" | "1" => Ok(Some(true)),
-            "false" | "no" | "off" | "0" => Ok(Some(false)),
-            _ => Err(anyhow!("{name} expects true or false, got {value:?}")),
-        },
+/// Parse the required `true`/`false` argument of the `set-*` commands.
+fn parse_bool(name: &str, value: Option<&str>) -> Result<bool> {
+    let Some(value) = value else {
+        return Err(anyhow!("{name} requires a true or false argument"));
+    };
+
+    match value.to_ascii_lowercase().as_str() {
+        "true" | "yes" | "on" | "1" => Ok(true),
+        "false" | "no" | "off" | "0" => Ok(false),
+        _ => Err(anyhow!("{name} expects true or false, got {value:?}")),
     }
 }
 
@@ -177,30 +216,51 @@ impl FromStr for IpcCommand {
         let name = parts.next().unwrap_or("").trim();
         let rest = parts.next().map(str::trim).filter(|s| !s.is_empty());
 
+        // Toggles flip on their own; a forced state goes through `set-*`.
+        if let Some(rest) = rest
+            && matches!(
+                name,
+                "toggle-visibility"
+                    | "volume-toggle-mute"
+                    | "microphone-toggle-mute"
+                    | "toggle-airplane-mode"
+                    | "toggle-idle-inhibitor"
+            )
+        {
+            return Err(anyhow!(
+                "{name} takes no arguments, got {rest:?}; use the matching set-* command to force a state"
+            ));
+        }
+
         match name {
-            "toggle-visibility" => Ok(IpcCommand::ToggleVisibility {
-                state: parse_state(name, rest)?,
-            }),
+            "toggle-visibility" => Ok(IpcCommand::ToggleVisibility),
             "volume-up" => Ok(IpcCommand::VolumeUp { no_osd }),
             "volume-down" => Ok(IpcCommand::VolumeDown { no_osd }),
-            "volume-toggle-mute" => Ok(IpcCommand::VolumeToggleMute {
-                state: parse_state(name, rest)?,
-                no_osd,
-            }),
+            "volume-toggle-mute" => Ok(IpcCommand::VolumeToggleMute { no_osd }),
             "microphone-up" => Ok(IpcCommand::MicrophoneUp { no_osd }),
             "microphone-down" => Ok(IpcCommand::MicrophoneDown { no_osd }),
-            "microphone-toggle-mute" => Ok(IpcCommand::MicrophoneToggleMute {
-                state: parse_state(name, rest)?,
-                no_osd,
-            }),
+            "microphone-toggle-mute" => Ok(IpcCommand::MicrophoneToggleMute { no_osd }),
             "brightness-up" => Ok(IpcCommand::BrightnessUp { no_osd }),
             "brightness-down" => Ok(IpcCommand::BrightnessDown { no_osd }),
-            "toggle-airplane-mode" => Ok(IpcCommand::ToggleAirplaneMode {
-                state: parse_state(name, rest)?,
+            "toggle-airplane-mode" => Ok(IpcCommand::ToggleAirplaneMode { no_osd }),
+            "toggle-idle-inhibitor" => Ok(IpcCommand::ToggleIdleInhibitor { no_osd }),
+            "set-visibility" => Ok(IpcCommand::SetVisibility {
+                state: parse_bool(name, rest)?,
+            }),
+            "volume-set-mute" => Ok(IpcCommand::VolumeSetMute {
+                state: parse_bool(name, rest)?,
                 no_osd,
             }),
-            "toggle-idle-inhibitor" => Ok(IpcCommand::ToggleIdleInhibitor {
-                state: parse_state(name, rest)?,
+            "microphone-set-mute" => Ok(IpcCommand::MicrophoneSetMute {
+                state: parse_bool(name, rest)?,
+                no_osd,
+            }),
+            "set-airplane-mode" => Ok(IpcCommand::SetAirplaneMode {
+                state: parse_bool(name, rest)?,
+                no_osd,
+            }),
+            "set-idle-inhibitor" => Ok(IpcCommand::SetIdleInhibitor {
+                state: parse_bool(name, rest)?,
                 no_osd,
             }),
             "load-config" => {
@@ -432,21 +492,21 @@ mod tests {
     }
 
     #[test]
-    fn state_commands_round_trip() {
+    fn set_commands_round_trip() {
         for command in [
-            "toggle-visibility true",
-            "toggle-visibility false",
-            "volume-toggle-mute true?no-osd",
-            "microphone-toggle-mute false",
-            "toggle-airplane-mode true",
-            "toggle-idle-inhibitor false",
+            "set-visibility true",
+            "set-visibility false",
+            "volume-set-mute true?no-osd",
+            "microphone-set-mute false",
+            "set-airplane-mode true",
+            "set-idle-inhibitor false",
         ] {
             assert_eq!(parse(command).to_string(), command);
         }
     }
 
     #[test]
-    fn toggles_without_state_stay_toggles() {
+    fn toggles_remain_parameterless() {
         for command in [
             "toggle-visibility",
             "volume-toggle-mute",
@@ -463,51 +523,70 @@ mod tests {
     #[test]
     fn boolish_state_spellings_normalise() {
         for (command, expected) in [
-            ("toggle-visibility yes", true),
-            ("toggle-visibility 1", true),
-            ("toggle-visibility no", false),
-            ("toggle-visibility 0", false),
+            ("set-visibility yes", true),
+            ("set-visibility 1", true),
+            ("set-visibility no", false),
+            ("set-visibility 0", false),
         ] {
             let parsed = parse(command);
             assert_eq!(parsed.state(), Some(expected));
-            assert_eq!(parsed.to_string(), format!("toggle-visibility {expected}"));
+            assert_eq!(parsed.to_string(), format!("set-visibility {expected}"));
         }
     }
 
     #[test]
     fn rejects_a_state_that_is_not_a_bool() {
-        assert!("toggle-visibility maybe".parse::<IpcCommand>().is_err());
-        assert!("toggle-airplane-mode 2".parse::<IpcCommand>().is_err());
+        assert!("set-visibility maybe".parse::<IpcCommand>().is_err());
+        assert!("set-airplane-mode 2".parse::<IpcCommand>().is_err());
+    }
+
+    #[test]
+    fn set_commands_require_a_state() {
+        for command in [
+            "set-visibility",
+            "volume-set-mute",
+            "microphone-set-mute",
+            "set-airplane-mode",
+            "set-idle-inhibitor",
+        ] {
+            assert!(command.parse::<IpcCommand>().is_err(), "{command}");
+        }
+    }
+
+    #[test]
+    fn toggles_reject_arguments() {
+        assert!("toggle-visibility true".parse::<IpcCommand>().is_err());
+        assert!("toggle-airplane-mode false".parse::<IpcCommand>().is_err());
     }
 
     #[test]
     fn state_and_no_osd_compose() {
-        let parsed = parse("toggle-airplane-mode false?no-osd");
+        let parsed = parse("set-airplane-mode false?no-osd");
         assert_eq!(parsed.state(), Some(false));
         assert!(parsed.no_osd());
-        assert_eq!(parsed.to_string(), "toggle-airplane-mode false?no-osd");
+        assert_eq!(parsed.to_string(), "set-airplane-mode false?no-osd");
     }
 
     #[test]
-    fn clap_accepts_the_optional_state() {
+    fn clap_accepts_the_set_commands() {
         use clap::Parser;
 
         for (args, expected) in [
             (
-                vec!["ashell", "msg", "toggle-visibility", "false"],
-                "toggle-visibility false",
+                vec!["ashell", "msg", "set-visibility", "false"],
+                "set-visibility false",
             ),
             (
                 vec!["ashell", "msg", "toggle-visibility"],
                 "toggle-visibility",
             ),
             (
-                vec!["ashell", "msg", "volume-toggle-mute", "true", "--no-osd"],
-                "volume-toggle-mute true?no-osd",
+                vec!["ashell", "msg", "volume-set-mute", "true", "--no-osd"],
+                "volume-set-mute true?no-osd",
             ),
             (
-                vec!["ashell", "msg", "toggle-airplane-mode", "--no-osd", "off"],
-                "toggle-airplane-mode false?no-osd",
+                vec!["ashell", "msg", "set-airplane-mode", "--no-osd", "off"],
+                "set-airplane-mode false?no-osd",
             ),
         ] {
             let args = crate::Args::try_parse_from(args).unwrap();

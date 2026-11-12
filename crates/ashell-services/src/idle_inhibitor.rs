@@ -144,7 +144,7 @@ impl IdleInhibitor {
     }
 
     pub fn toggle(&mut self) -> anyhow::Result<()> {
-        self.set(!self.is_inhibited())
+        self.set_inhibit_idle(!self.is_inhibited())
     }
 
     pub fn set(&mut self, enabled: bool) -> anyhow::Result<()> {

@@ -13,6 +13,16 @@ pub fn scroll_delta_y(delta: ScrollDelta) -> f32 {
     }
 }
 
+/// Scroll-driven step for a bounded value: scrolling up adds `step` (clamped
+/// to `max`), scrolling down subtracts it (saturating at 0).
+pub fn scroll_step(current: u32, max: u32, step: u32, delta: ScrollDelta) -> u32 {
+    if scroll_delta_y(delta) > 0.0 {
+        (current + step).min(max)
+    } else {
+        current.saturating_sub(step)
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub enum IndicatorState {
     Normal,

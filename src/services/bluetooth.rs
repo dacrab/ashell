@@ -1,11 +1,7 @@
 use super::{ReadOnlyService, Service, ServiceEvent};
 use ashell_services::bluetooth::{Bluetooth, BluetoothData};
-use iced::{
-    Subscription, Task,
-    futures::{SinkExt, StreamExt},
-    stream::channel,
-};
-use log::{error, info, warn};
+use iced::{Subscription, Task, stream::channel};
+use log::{error, warn};
 use std::{any::TypeId, ops::Deref, pin::pin};
 
 pub use ashell_services::bluetooth::{BluetoothCommand, BluetoothDevice, BluetoothState};
@@ -44,17 +40,13 @@ impl ReadOnlyService for BluetoothService {
                 };
 
                 let mut updates = pin!(handle.updates());
-                let Some(data) = updates.next().await else {
-                    return;
-                };
-                info!("Bluetooth service initialized");
-                let _ = output
-                    .send(ServiceEvent::Init(BluetoothService { handle, data }))
-                    .await;
-
-                while let Some(data) = updates.next().await {
-                    let _ = output.send(ServiceEvent::Update(data)).await;
-                }
+                super::init_then_forward(
+                    &mut output,
+                    &mut updates,
+                    |data| BluetoothService { handle, data },
+                    "Bluetooth",
+                )
+                .await;
             })
         })
     }

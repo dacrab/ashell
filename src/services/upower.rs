@@ -4,12 +4,8 @@ use crate::{
     utils::{IndicatorState, remote_value::Remote},
 };
 use ashell_services::{throttle::ThrottleExt, upower::UPower};
-use iced::{
-    Subscription, Task,
-    futures::{SinkExt, StreamExt},
-    stream::channel,
-};
-use log::{error, info, warn};
+use iced::{Subscription, Task, futures::StreamExt, stream::channel};
+use log::{error, warn};
 use std::{any::TypeId, ops::Deref, pin::pin, time::Duration};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio_stream::wrappers::UnboundedReceiverStream;
@@ -297,27 +293,26 @@ impl ReadOnlyService for UPowerService {
                 };
 
                 let mut updates = pin!(handle.updates());
-                let Some(data) = updates.next().await else {
-                    return;
-                };
-                info!("UPower service initialized");
+                super::init_then_forward(
+                    &mut output,
+                    &mut updates,
+                    |data| {
+                        let (kbd_commander, commands) = tokio::sync::mpsc::unbounded_channel();
+                        Self::start_kbd_commander(handle.clone(), commands);
 
-                let (kbd_commander, commands) = tokio::sync::mpsc::unbounded_channel();
-                Self::start_kbd_commander(handle.clone(), commands);
-
-                let mut service = UPowerService {
-                    handle,
-                    data,
-                    kbd_backlight: None,
-                    kbd_retained: None,
-                    kbd_commander,
-                };
-                service.sync_kbd_backlight();
-                let _ = output.send(ServiceEvent::Init(service)).await;
-
-                while let Some(data) = updates.next().await {
-                    let _ = output.send(ServiceEvent::Update(data)).await;
-                }
+                        let mut service = UPowerService {
+                            handle,
+                            data,
+                            kbd_backlight: None,
+                            kbd_retained: None,
+                            kbd_commander,
+                        };
+                        service.sync_kbd_backlight();
+                        service
+                    },
+                    "UPower",
+                )
+                .await;
             })
         })
     }

@@ -31,7 +31,6 @@ pub fn use_theme<R, F: FnOnce(&AshellTheme) -> R>(f: F) -> R {
     THEME.with_borrow(f)
 }
 
-#[allow(unused)]
 #[derive(Debug, Copy, Clone)]
 pub struct Space {
     pub xxs: f32,
@@ -72,7 +71,6 @@ impl Space {
     }
 }
 
-#[allow(unused)]
 #[derive(Debug, Clone, Copy)]
 pub struct Radius {
     pub sm: f32,
@@ -144,7 +142,6 @@ impl BarLayout {
     }
 }
 
-#[allow(unused)]
 #[derive(Debug, Copy, Clone)]
 pub struct FontSize {
     pub xs: f32,

@@ -1,6 +1,6 @@
 use crate::{
     HEIGHT,
-    components::{Centerbox, menu::MenuType},
+    components::{ButtonUIRef, Centerbox, menu::MenuType},
     config::{self, BarSurface, Config, ModuleName, Modules, Surface, WorkspaceIndicatorFormat},
     get_log_spec,
     ipc::IpcCommand,
@@ -164,15 +164,11 @@ impl App {
         };
         // A reload can drop a module or reset its listen data, removing the
         // hover target of an open tooltip: no unhover would ever close it.
+        let custom_names: Vec<String> = self.custom.keys().cloned().collect();
         let close_custom_tooltips = Task::batch(
-            self.custom
-                .keys()
-                .map(|name| {
-                    self.outputs.close_all_menu_if(
-                        MenuType::CustomTooltip(name.clone()),
-                        self.general_config.enable_esc_key,
-                    )
-                })
+            custom_names
+                .iter()
+                .map(|name| self.close_all_menus_if(MenuType::CustomTooltip(name.clone())))
                 .collect::<Vec<_>>(),
         );
         let mut previous = std::mem::take(&mut self.custom);
@@ -253,6 +249,40 @@ impl App {
         use_theme(|t| t.scale_factor) as f32
     }
 
+    fn open_menu(
+        &mut self,
+        id: SurfaceId,
+        menu_type: MenuType,
+        button_ui_ref: ButtonUIRef,
+    ) -> Task<Message> {
+        self.outputs.toggle_menu(
+            id,
+            menu_type,
+            button_ui_ref,
+            self.general_config.enable_esc_key,
+        )
+    }
+
+    fn close_menu(&mut self, id: SurfaceId) -> Task<Message> {
+        self.outputs
+            .close_menu(id, None, self.general_config.enable_esc_key)
+    }
+
+    fn close_menu_of_type(&mut self, id: SurfaceId, menu_type: MenuType) -> Task<Message> {
+        self.outputs
+            .close_menu(id, Some(menu_type), self.general_config.enable_esc_key)
+    }
+
+    fn close_all_menus(&mut self) -> Task<Message> {
+        self.outputs
+            .close_all_menus(self.general_config.enable_esc_key)
+    }
+
+    fn close_all_menus_if(&mut self, menu_type: MenuType) -> Task<Message> {
+        self.outputs
+            .close_all_menu_if(menu_type, self.general_config.enable_esc_key)
+    }
+
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::ConfigChanged(config) => {
@@ -317,19 +347,11 @@ impl App {
                     }
                     _ => {}
                 }
-                cmd.push(self.outputs.toggle_menu(
-                    id,
-                    menu_type,
-                    button_ui_ref,
-                    self.general_config.enable_esc_key,
-                ));
+                cmd.push(self.open_menu(id, menu_type, button_ui_ref));
 
                 Task::batch(cmd)
             }
-            Message::CloseMenu(id) => {
-                self.outputs
-                    .close_menu(id, None, self.general_config.enable_esc_key)
-            }
+            Message::CloseMenu(id) => self.close_menu(id),
             Message::FinishCloseMenu(id) => self.outputs.finish_close_menu(id),
             Message::Custom(name, msg) => {
                 let Some(custom) = self.custom.get_mut(&name) else {
@@ -341,17 +363,10 @@ impl App {
                         .outputs
                         .toggle_menu(id, MenuType::CustomTooltip(name), ui_ref, false),
                     modules::custom_module::Action::CloseTooltipMenu(id) => {
-                        self.outputs.close_menu(
-                            id,
-                            Some(MenuType::CustomTooltip(name)),
-                            self.general_config.enable_esc_key,
-                        )
+                        self.close_menu_of_type(id, MenuType::CustomTooltip(name))
                     }
                     modules::custom_module::Action::CloseAllTooltipMenus => {
-                        self.outputs.close_all_menu_if(
-                            MenuType::CustomTooltip(name),
-                            self.general_config.enable_esc_key,
-                        )
+                        self.close_all_menus_if(MenuType::CustomTooltip(name))
                     }
                 }
             }
@@ -364,11 +379,7 @@ impl App {
                         }
                         modules::updates::Action::CloseMenu(id, task) => Task::batch(vec![
                             task.map(Message::Updates),
-                            self.outputs.close_menu(
-                                id,
-                                Some(MenuType::Updates),
-                                self.general_config.enable_esc_key,
-                            ),
+                            self.close_menu_of_type(id, MenuType::Updates),
                         ]),
                     }
                 } else {
@@ -395,34 +406,23 @@ impl App {
             Message::Tray(msg) => match self.tray.update(msg) {
                 modules::tray::Action::None => Task::none(),
                 modules::tray::Action::ToggleMenu(name, id, button_ui_ref) => {
-                    self.outputs.toggle_menu(
-                        id,
-                        MenuType::Tray(name),
-                        button_ui_ref,
-                        self.general_config.enable_esc_key,
-                    )
+                    self.open_menu(id, MenuType::Tray(name), button_ui_ref)
                 }
-                modules::tray::Action::TrayMenuCommand(task) => Task::batch(vec![
-                    self.outputs
-                        .close_all_menus(self.general_config.enable_esc_key),
-                    task.map(Message::Tray),
-                ]),
+                modules::tray::Action::TrayMenuCommand(task) => {
+                    Task::batch(vec![self.close_all_menus(), task.map(Message::Tray)])
+                }
                 modules::tray::Action::TrayMenuCommandKeepOpen(task) => task.map(Message::Tray),
                 modules::tray::Action::CloseTrayMenus(names) => Task::batch(
                     names
                         .into_iter()
-                        .map(|name| {
-                            self.outputs.close_all_menu_if(
-                                MenuType::Tray(name),
-                                self.general_config.enable_esc_key,
-                            )
-                        })
+                        .map(|name| self.close_all_menus_if(MenuType::Tray(name)))
                         .collect::<Vec<_>>(),
                 ),
             },
-            Message::Tempo(message) => match self.tempo.update(message) {
-                modules::tempo::Action::None => Task::none(),
-            },
+            Message::Tempo(message) => {
+                self.tempo.update(message);
+                Task::none()
+            }
             Message::Privacy(msg) => {
                 self.privacy.update(msg);
                 Task::none()
@@ -430,10 +430,7 @@ impl App {
             Message::Settings(message) => match self.settings.update(message) {
                 modules::settings::Action::None => Task::none(),
                 modules::settings::Action::Command(task) => task.map(Message::Settings),
-                modules::settings::Action::CloseMenu(id) => {
-                    self.outputs
-                        .close_menu(id, None, self.general_config.enable_esc_key)
-                }
+                modules::settings::Action::CloseMenu(id) => self.close_menu(id),
                 modules::settings::Action::RequestKeyboardWithCommand(id, task) => {
                     Task::batch(vec![
                         task.map(Message::Settings),
@@ -450,9 +447,9 @@ impl App {
                 modules::settings::Action::OpenTooltipMenu(id, menu_type, ui_ref) => {
                     self.outputs.toggle_menu(id, menu_type, ui_ref, false)
                 }
-                modules::settings::Action::CloseTooltipMenu(id, menu_type) => self
-                    .outputs
-                    .close_menu(id, Some(menu_type), self.general_config.enable_esc_key),
+                modules::settings::Action::CloseTooltipMenu(id, menu_type) => {
+                    self.close_menu_of_type(id, menu_type)
+                }
                 modules::settings::Action::ToggleDnd => {
                     self.notifications.toggle_dnd();
                     Task::none()
@@ -514,16 +511,13 @@ impl App {
             Message::MediaPlayer(msg) => match self.media_player.update(msg) {
                 modules::media_player::Action::None => Task::none(),
                 modules::media_player::Action::Command(task) => task.map(Message::MediaPlayer),
-                modules::media_player::Action::CommandAndCloseMenu(task) => Task::batch(vec![
-                    self.outputs
-                        .close_all_menus(self.general_config.enable_esc_key),
-                    task.map(Message::MediaPlayer),
-                ]),
+                modules::media_player::Action::CommandAndCloseMenu(task) => {
+                    Task::batch(vec![self.close_all_menus(), task.map(Message::MediaPlayer)])
+                }
             },
             Message::CloseAllMenus => {
                 if self.outputs.menu_is_open() {
-                    self.outputs
-                        .close_all_menus(self.general_config.enable_esc_key)
+                    self.close_all_menus()
                 } else {
                     Task::none()
                 }
@@ -543,8 +537,7 @@ impl App {
                 modules::notifications::Action::None => Task::none(),
                 modules::notifications::Action::Task(task) => task.map(Message::Notifications),
                 modules::notifications::Action::TaskAndCloseMenu(task) => Task::batch(vec![
-                    self.outputs
-                        .close_all_menus(self.general_config.enable_esc_key),
+                    self.close_all_menus(),
                     task.map(Message::Notifications),
                 ]),
                 modules::notifications::Action::Show(task) => {
@@ -662,11 +655,7 @@ impl App {
         if shown {
             task
         } else {
-            Task::batch(vec![
-                task,
-                self.outputs
-                    .close_all_menus(self.general_config.enable_esc_key),
-            ])
+            Task::batch(vec![task, self.close_all_menus()])
         }
     }
 

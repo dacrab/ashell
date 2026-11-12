@@ -174,10 +174,6 @@ pub enum TimezoneDirection {
     Backward,
 }
 
-pub enum Action {
-    None,
-}
-
 pub struct Tempo {
     config: TempoModuleConfig,
     date: DateTime<Local>,
@@ -236,34 +232,25 @@ impl Tempo {
         }
     }
 
-    pub fn update(&mut self, message: Message) -> Action {
+    pub fn update(&mut self, message: Message) {
         match message {
             Message::Update => {
                 self.date = Local::now();
-
-                Action::None
             }
             Message::ChangeSelectDate(selected_date) => {
                 self.selected_date = selected_date;
-
-                Action::None
             }
             Message::UpdateWeather(data) => {
                 self.weather_data = Some(*data);
-
-                Action::None
             }
             Message::UpdateLocation(location) => {
                 self.location = Some(location);
-
-                Action::None
             }
             Message::CycleFormat => {
                 if !self.config.formats.is_empty() {
                     self.current_format_index =
                         (self.current_format_index + 1) % self.config.formats.len();
                 }
-                Action::None
             }
             Message::CycleTimezone(direction) => {
                 if !self.config.timezones.is_empty() {
@@ -276,7 +263,6 @@ impl Tempo {
                             .unwrap_or(len - 1),
                     };
                 }
-                Action::None
             }
             Message::SetTimezone(index) => {
                 if !self.config.timezones.is_empty() {
@@ -285,7 +271,6 @@ impl Tempo {
                         self.current_timezone_index = index;
                     }
                 }
-                Action::None
             }
             Message::ConfigReloaded(new_config) => {
                 if new_config.formats.is_empty()
@@ -308,11 +293,9 @@ impl Tempo {
                 }
 
                 self.config = new_config;
-                Action::None
             }
             Message::ToggleLocationVisibility => {
                 self.location_visible = !self.location_visible;
-                Action::None
             }
         }
     }

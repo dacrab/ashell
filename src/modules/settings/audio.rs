@@ -641,12 +641,7 @@ impl AudioSettings {
         F: Fn(remote_value::Message<u32>) -> Message,
     {
         move |delta| {
-            let y = crate::utils::scroll_delta_y(delta);
-            let new_volume = if y > 0.0 {
-                (cur_volume + step).min(max)
-            } else {
-                cur_volume.saturating_sub(step)
-            };
+            let new_volume = crate::utils::scroll_step(cur_volume, max, step, delta);
             make_msg(remote_value::Message::RequestAndTimeout(new_volume))
         }
     }

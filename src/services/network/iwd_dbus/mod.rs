@@ -87,7 +87,6 @@ impl<'a> Deref for IwdDbus<'a> {
     }
 }
 
-#[allow(unused_variables)]
 impl super::NetworkBackend for IwdDbus<'_> {
     async fn initialize_data(&self) -> anyhow::Result<super::NetworkData> {
         let nm = self;
@@ -284,8 +283,8 @@ impl super::NetworkBackend for IwdDbus<'_> {
 
     async fn set_vpn(
         &self,
-        path: OwnedObjectPath,
-        enable: bool,
+        _path: OwnedObjectPath,
+        _enable: bool,
     ) -> anyhow::Result<Vec<KnownConnection>> {
         // IWD doesn't natively support VPN management
         // This would need to be implemented with additional VPN management tools

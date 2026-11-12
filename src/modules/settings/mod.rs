@@ -37,7 +37,10 @@ pub(crate) mod brightness;
 pub(crate) mod network;
 mod power;
 
-type TooltipConfig = (fn(ButtonUIRef, SurfaceId) -> Message, MenuType);
+struct TooltipConfig {
+    hover_msg: fn(ButtonUIRef, SurfaceId) -> Message,
+    menu_type: MenuType,
+}
 type QuickSettingEntry<'a> = (Element<'a, Message>, Option<(bool, Element<'a, Message>)>);
 
 pub struct Settings {
@@ -968,27 +971,38 @@ impl Settings {
                 let tooltip_config: Option<TooltipConfig> = if self.enable_tooltips {
                     match indicator {
                         SettingsIndicator::Audio | SettingsIndicator::Microphone => {
-                            Some((Message::AudioTooltipHover, MenuType::AudioTooltip))
+                            Some(TooltipConfig {
+                                hover_msg: Message::AudioTooltipHover,
+                                menu_type: MenuType::AudioTooltip,
+                            })
                         }
-                        SettingsIndicator::Network => {
-                            Some((Message::WifiTooltipHover, MenuType::WifiTooltip))
-                        }
-                        SettingsIndicator::Vpn => {
-                            Some((Message::VpnTooltipHover, MenuType::VpnTooltip))
-                        }
-                        SettingsIndicator::Bluetooth => {
-                            Some((Message::BluetoothTooltipHover, MenuType::BluetoothTooltip))
-                        }
-                        SettingsIndicator::Battery => {
-                            Some((Message::BatteryTooltipHover, MenuType::BatteryTooltip))
-                        }
+                        SettingsIndicator::Network => Some(TooltipConfig {
+                            hover_msg: Message::WifiTooltipHover,
+                            menu_type: MenuType::WifiTooltip,
+                        }),
+                        SettingsIndicator::Vpn => Some(TooltipConfig {
+                            hover_msg: Message::VpnTooltipHover,
+                            menu_type: MenuType::VpnTooltip,
+                        }),
+                        SettingsIndicator::Bluetooth => Some(TooltipConfig {
+                            hover_msg: Message::BluetoothTooltipHover,
+                            menu_type: MenuType::BluetoothTooltip,
+                        }),
+                        SettingsIndicator::Battery => Some(TooltipConfig {
+                            hover_msg: Message::BatteryTooltipHover,
+                            menu_type: MenuType::BatteryTooltip,
+                        }),
                         _ => None,
                     }
                 } else {
                     None
                 };
 
-                if let Some((hover_msg, menu_type)) = tooltip_config {
+                if let Some(TooltipConfig {
+                    hover_msg,
+                    menu_type,
+                }) = tooltip_config
+                {
                     row = row.push(
                         position_button(element)
                             .width(Length::Shrink)

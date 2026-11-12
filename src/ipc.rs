@@ -14,6 +14,7 @@ use crate::config;
 use crate::xdg;
 use anyhow::{Context, Result, anyhow};
 use clap::Subcommand;
+use clap::builder::BoolishValueParser;
 use iced::Subscription;
 
 use iced::futures::StreamExt;
@@ -70,43 +71,35 @@ pub enum IpcCommand {
     },
     /// Show (`true`) or hide (`false`) the bar
     SetVisibility {
-        // `bool` fields default to `ArgAction::SetTrue`, which is invalid for
-        // a positional; make it a required value explicitly.
-        #[arg(value_parser = clap::builder::BoolishValueParser::new(), action = clap::ArgAction::Set)]
+        // clap gives `bool` fields a `SetTrue` action, which a positional
+        // can't use; force the required-value form once per variant.
+        #[arg(value_parser = BoolishValueParser::new(), action = clap::ArgAction::Set)]
         state: bool,
     },
     /// Mute (`true`) or unmute (`false`) the sink
     VolumeSetMute {
-        // `bool` fields default to `ArgAction::SetTrue`, which is invalid for
-        // a positional; make it a required value explicitly.
-        #[arg(value_parser = clap::builder::BoolishValueParser::new(), action = clap::ArgAction::Set)]
+        #[arg(value_parser = BoolishValueParser::new(), action = clap::ArgAction::Set)]
         state: bool,
         #[arg(long)]
         no_osd: bool,
     },
     /// Mute (`true`) or unmute (`false`) the source
     MicrophoneSetMute {
-        // `bool` fields default to `ArgAction::SetTrue`, which is invalid for
-        // a positional; make it a required value explicitly.
-        #[arg(value_parser = clap::builder::BoolishValueParser::new(), action = clap::ArgAction::Set)]
+        #[arg(value_parser = BoolishValueParser::new(), action = clap::ArgAction::Set)]
         state: bool,
         #[arg(long)]
         no_osd: bool,
     },
     /// Turn airplane mode on (`true`) or off (`false`)
     SetAirplaneMode {
-        // `bool` fields default to `ArgAction::SetTrue`, which is invalid for
-        // a positional; make it a required value explicitly.
-        #[arg(value_parser = clap::builder::BoolishValueParser::new(), action = clap::ArgAction::Set)]
+        #[arg(value_parser = BoolishValueParser::new(), action = clap::ArgAction::Set)]
         state: bool,
         #[arg(long)]
         no_osd: bool,
     },
     /// Turn the idle inhibitor on (`true`) or off (`false`)
     SetIdleInhibitor {
-        // `bool` fields default to `ArgAction::SetTrue`, which is invalid for
-        // a positional; make it a required value explicitly.
-        #[arg(value_parser = clap::builder::BoolishValueParser::new(), action = clap::ArgAction::Set)]
+        #[arg(value_parser = BoolishValueParser::new(), action = clap::ArgAction::Set)]
         state: bool,
         #[arg(long)]
         no_osd: bool,
@@ -141,7 +134,7 @@ impl IpcCommand {
     }
 
     /// The forced state of the `set-*` commands, if any.
-    fn state(&self) -> Option<bool> {
+    pub(crate) fn state(&self) -> Option<bool> {
         match self {
             IpcCommand::SetVisibility { state }
             | IpcCommand::VolumeSetMute { state, .. }

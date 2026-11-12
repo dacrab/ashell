@@ -682,13 +682,8 @@ impl PowerSettings {
                 current,
                 Message::KbdBacklightChanged,
                 move |delta| {
-                    let y = crate::utils::scroll_delta_y(delta);
                     let step = (5 * backlight.max / 100).max(1);
-                    let new = if y > 0.0 {
-                        (current + step).min(backlight.max)
-                    } else {
-                        current.saturating_sub(step)
-                    };
+                    let new = crate::utils::scroll_step(current, backlight.max, step, delta);
                     Message::KbdBacklightChanged(remote_value::Message::RequestAndTimeout(new))
                 },
             )

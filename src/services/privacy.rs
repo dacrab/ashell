@@ -1,10 +1,6 @@
 use super::{ReadOnlyService, ServiceEvent};
 use ashell_services::privacy::Privacy;
-use iced::{
-    Subscription,
-    futures::{SinkExt, StreamExt},
-    stream::channel,
-};
+use iced::{Subscription, stream::channel};
 use log::error;
 use std::{any::TypeId, ops::Deref, pin::pin};
 
@@ -43,16 +39,13 @@ impl ReadOnlyService for PrivacyService {
                 };
 
                 let mut updates = pin!(handle.updates());
-                let Some(data) = updates.next().await else {
-                    return;
-                };
-                let _ = output
-                    .send(ServiceEvent::Init(PrivacyService { data }))
-                    .await;
-
-                while let Some(data) = updates.next().await {
-                    let _ = output.send(ServiceEvent::Update(data)).await;
-                }
+                super::init_then_forward(
+                    &mut output,
+                    &mut updates,
+                    |data| PrivacyService { data },
+                    "Privacy",
+                )
+                .await;
             })
         })
     }

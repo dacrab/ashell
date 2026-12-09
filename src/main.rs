@@ -13,7 +13,7 @@ use iced::{
 use log::{debug, error, info, warn};
 use std::backtrace::Backtrace;
 use std::panic;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 mod app;
 mod components;
@@ -107,16 +107,198 @@ fn fontdb_stretch_to_iced(stretch: fontdb::Stretch) -> FontStretch {
     }
 }
 
+/// Files of every face of `family`, deduplicated.
+///
+/// `None` means fontconfig itself is unavailable, the only case where callers
+/// should fall back to scanning everything.
+fn family_files(family: &str) -> Option<Vec<String>> {
+    let output = std::process::Command::new("fc-list")
+        .arg("--format")
+        .arg("%{file}\n")
+        .arg(format!(":family={family}"))
+        .output()
+        .ok()?;
+
+    if !output.status.success() {
+        return None;
+    }
+
+    // A .ttc or a family listed per face repeats the same path; keep one.
+    let mut seen = std::collections::HashSet::new();
+    let files = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .filter(|path| seen.insert((*path).to_string()))
+        .map(str::to_string)
+        .collect();
+
+    Some(files)
+}
+
+/// Load only the faces of `family` into `db`.
+///
+/// `Database::load_system_fonts()` walks every font directory and reads each
+/// file in full to index it. On a machine with a large Nerd Font pack that is
+/// several GB of I/O before the first frame (9 GB here), so instead ask
+/// fontconfig for just this family's files.
+///
+/// Returns `false` when fontconfig is unavailable, which is the only case where
+/// the caller should fall back to a full scan. An unknown family returns `true`
+/// with an empty database on purpose: falling back there would make a typo in
+/// `font_name` pay the very cost this function exists to avoid.
+fn load_family_fonts(db: &mut fontdb::Database, family: &str) -> bool {
+    let Some(files) = family_files(family) else {
+        return false;
+    };
+
+    for path in files {
+        db.load_font_file(path).ok();
+    }
+
+    true
+}
+
+/// The first file fontconfig picks for `pattern`.
+fn match_file(pattern: &str) -> Option<String> {
+    let output = std::process::Command::new("fc-match")
+        .args(["--format", "%{file}", pattern])
+        .output()
+        .ok()?;
+
+    if !output.status.success() {
+        return None;
+    }
+
+    let file = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (!file.is_empty()).then_some(file)
+}
+
+/// Directories needed to render `font_name` plus the usual fallback families.
+///
+/// This is what ashell uses when `font_dirs` is empty. It keeps text, emoji,
+/// symbol and CJK fallback working while leaving unrelated font packs (Nerd
+/// Fonts, theme fonts) out of the startup scan.
+fn derived_font_dirs(font_name: Option<&str>) -> Vec<String> {
+    let mut dirs = std::collections::BTreeSet::new();
+    let mut add = |file: &str| {
+        if let Some(parent) = Path::new(file).parent() {
+            dirs.insert(parent.display().to_string());
+        }
+    };
+
+    if let Some(name) = font_name {
+        for file in family_files(name).unwrap_or_default() {
+            add(&file);
+        }
+    }
+
+    for pattern in [
+        "sans-serif",
+        "serif",
+        "monospace",
+        "Noto Color Emoji",
+        "Symbols Nerd Font Mono",
+        "sans-serif:lang=zh-cn",
+        "sans-serif:lang=ja",
+    ] {
+        if let Some(file) = match_file(pattern) {
+            add(&file);
+        }
+    }
+
+    dirs.into_iter().collect()
+}
+
+/// Escape a value for the generated fontconfig file.
+fn xml_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+/// Expand a leading `~/` without pulling in an extra dependency.
+fn expand_dir(dir: &str) -> String {
+    match (dir.strip_prefix("~/"), std::env::var("HOME")) {
+        (Some(rest), Ok(home)) => format!("{home}/{rest}"),
+        _ => dir.to_string(),
+    }
+}
+
+/// Resolve a fontconfig generic family to a concrete one.
+fn generic_family(pattern: &str) -> Option<String> {
+    let output = std::process::Command::new("fc-match")
+        .args(["--format", "%{family[0]}", pattern])
+        .output()
+        .ok()?;
+
+    if !output.status.success() {
+        return None;
+    }
+
+    let family = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (!family.is_empty()).then_some(family)
+}
+
+/// Restrict font discovery to `dirs` for the whole process.
+///
+/// iced builds its font database from the fontconfig configuration, so pointing
+/// `FONTCONFIG_FILE` at a generated file that lists only `dirs` keeps startup
+/// proportional to the fonts actually in use. Generic families are resolved
+/// before the override, otherwise `sans-serif`/`serif`/`monospace` would lose
+/// their meaning for glyph fallback.
+///
+/// Must run before the iced application starts: cosmic-text reads the variable
+/// once, when it builds the font system.
+fn restrict_font_dirs(dirs: &[String]) -> anyhow::Result<PathBuf> {
+    use std::fmt::Write as _;
+
+    let mut xml = String::from(
+        "<?xml version=\"1.0\"?>\n<!DOCTYPE fontconfig SYSTEM \"fonts.dtd\">\n<fontconfig>\n",
+    );
+
+    for dir in dirs {
+        let _ = writeln!(xml, "  <dir>{}</dir>", xml_escape(&expand_dir(dir)));
+    }
+
+    for generic in ["sans-serif", "serif", "monospace"] {
+        if let Some(family) = generic_family(generic) {
+            let _ = writeln!(
+                xml,
+                "  <alias><family>{generic}</family>\
+                 <prefer><family>{}</family></prefer></alias>",
+                xml_escape(&family)
+            );
+        }
+    }
+
+    xml.push_str("</fontconfig>\n");
+
+    let path = xdg::get_runtime_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("ashell-fonts.conf");
+    std::fs::write(&path, xml)?;
+
+    // SAFETY: called from main() before the iced runtime and its worker
+    // threads exist, so no other thread can be reading the environment.
+    unsafe { std::env::set_var("FONTCONFIG_FILE", &path) };
+
+    Ok(path)
+}
+
 // NOTE: workaround for iced-rs/iced#2847 — iced 0.14 doesn't expose face
 // selection, so cosmic-text's matcher can silently jump to another family
 // when the requested weight/stretch/style has no exact face. We pre-resolve
 // the real face here and pass its actual attributes so the matcher stays put.
-// Remove once iced exposes face selection. Loads the system font DB a second
-// time (cosmic-text already loads it internally); acceptable as a one-shot
-// startup cost paid only when `font_name` is set.
+// Remove once iced exposes face selection. Builds a small font DB containing
+// only the requested family (see `load_family_fonts`), so the cost stays
+// proportional to that font rather than to every font installed.
 fn resolve_font(name: &str, requested_weight: u16) -> Font {
     let mut db = fontdb::Database::new();
-    db.load_system_fonts();
+    if !load_family_fonts(&mut db, name) {
+        db.load_system_fonts();
+    }
 
     // Find the best matching face for the requested weight with Normal
     // style/stretch. cosmic-text's font matcher re-scores all faces and
@@ -263,6 +445,26 @@ fn main() -> iced::Result {
     });
 
     logger.set_new_spec(get_log_spec(&config.logging.level));
+
+    // An explicit list wins; otherwise derive the smallest set that still
+    // covers text, emoji and CJK fallback, so `font_dirs` is not needed to get
+    // a fast startup.
+    let font_dirs = if config.appearance.font_dirs.is_empty() {
+        derived_font_dirs(config.appearance.font_name.as_deref())
+    } else {
+        config.appearance.font_dirs.clone()
+    };
+
+    if !font_dirs.is_empty() {
+        match restrict_font_dirs(&font_dirs) {
+            Ok(path) => info!(
+                "font discovery restricted to {} ({})",
+                font_dirs.join(", "),
+                path.display()
+            ),
+            Err(err) => warn!("Could not restrict font directories: {err:#}"),
+        }
+    }
 
     let font = if let Some(font_name) = &config.appearance.font_name {
         resolve_font(font_name, config.appearance.font_weight.value())

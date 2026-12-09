@@ -75,6 +75,36 @@ and OpenType (`.otf`/`.otc`) fonts are supported.
 
 :::
 
+## Font Directories
+
+ashell builds its font database before the first frame. Scanning every installed
+font makes that cost grow with the collection: a multi-gigabyte Nerd Font pack
+can delay startup by half a minute without improving the bar at all.
+
+By default ashell derives a small set instead — the directory holding
+`font_name` plus the directories of the standard fallback families
+(`sans-serif`, `serif`, `monospace`, colour emoji, Nerd Font symbols and CJK).
+Nothing needs to be configured, and the set keeps working if you add fonts
+elsewhere: it is recomputed at every start.
+
+Only set `font_dirs` when you need a family the derived set does not pick up:
+
+```toml
+[appearance]
+font_name = "Nordwand Mono"
+font_dirs = ["~/.local/share/fonts", "/usr/share/fonts/JetBrainsMono"]
+```
+
+Each entry must be a directory, not a font file; `~` is expanded. Setting it
+replaces the derived set entirely, so list every directory the bar needs. Like
+`font_name`, this is read at startup only.
+
+:::tip
+If ashell still takes seconds to appear, a profile
+(`strace -f -e trace=openat -c ashell`) shows which font files are being read
+before the bar shows up.
+:::
+
 ## Scaling Factor
 
 You can change the scaling factor of the status bar using the `scale_factor` field.

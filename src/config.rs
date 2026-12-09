@@ -1737,6 +1737,11 @@ impl<'de> Deserialize<'de> for Opacity {
 pub struct Appearance {
     pub font_name: Option<String>,
     pub font_weight: FontWeight,
+    /// Directories to scan for fonts. Empty (the default) derives a minimal set
+    /// from `font_name` plus the standard text, emoji, symbol and CJK fallback
+    /// families. Set it explicitly to override that derivation.
+    #[serde(default)]
+    pub font_dirs: Vec<String>,
     #[serde(deserialize_with = "scale_factor_deserializer")]
     pub scale_factor: f64,
     pub opacity: Opacity,
@@ -1852,6 +1857,7 @@ impl Default for Appearance {
         Self {
             font_name: None,
             font_weight: FontWeight::default(),
+            font_dirs: Vec::new(),
             scale_factor: 1.0,
             opacity: Opacity::default(),
             bar: BarAppearance::default(),

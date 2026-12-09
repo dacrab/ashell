@@ -38,6 +38,7 @@ Module names: `"Workspaces"`, `"WindowTitle"`, `"SystemInfo"`, `"KeyboardLayout"
 [appearance]
 font_name = "JetBrains Mono"   # Optional custom font
 font_weight = "normal"          # Face of font_name to use (thin ... black)
+font_dirs = []                  # Auto-derived; set to override
 scale_factor = 1.0              # DPI scale factor
 opacity = 1.0                   # 0.0-1.0, every surface ashell draws
 blur = "auto"                   # auto|always|never, compositor blur

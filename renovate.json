@@ -1,7 +1,4 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": [
-    "github>dacrab/renovate-config",
-    "security:minimumReleaseAgeCrate"
-  ]
+  "extends": ["github>dacrab/renovate-config"]
 }

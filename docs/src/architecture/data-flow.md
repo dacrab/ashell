@@ -23,6 +23,7 @@ pub enum Message {
     SystemInfo(modules::system_info::Message),
     KeyboardLayout(modules::keyboard_layout::Message),
     KeyboardSubmap(modules::keyboard_submap::Message),
+    KeyboardLocks(modules::keyboard_locks::Message),
     Tray(modules::tray::Message),
     Tempo(modules::tempo::Message),
     Privacy(modules::privacy::Message),
@@ -33,6 +34,7 @@ pub enum Message {
     // OSD and IPC
     Osd(osd::Message),
     IpcOsdCommand(IpcCommand),
+    IpcQuery(IpcCommand, Reply),
 
     // System events
     OutputEvent(OutputEvent),
@@ -156,7 +158,7 @@ ashell subscribes to many event sources:
 | PulseAudio | libpulse mainloop on dedicated thread | Volume changes, device hotplug |
 | D-Bus (BlueZ, NM, UPower, etc.) | zbus signal watchers | Device state changes |
 | Config file | inotify | `ConfigChanged` |
-| System signals | signal-hook | `SIGUSR1` → `ToggleVisibility` |
+| System signals | signal-hook-tokio | `SIGUSR1` → `ToggleVisibility` |
 | Timers | iced `time::every`, `tokio::time::interval` | Periodic updates (Tempo, system info) |
 | Wayland | `iced::output_events()` | Output add/remove (`OutputEvent`) |
 | systemd-logind | D-Bus | Sleep/wake (`ResumeFromSleep`) |

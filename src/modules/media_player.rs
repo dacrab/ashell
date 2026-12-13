@@ -5,7 +5,7 @@ use crate::{
     components::{ButtonKind, ButtonSize, MenuSize},
     config::{
         MediaPlayerFormat, MediaPlayerIndicatorControls, MediaPlayerModuleConfig,
-        MediaPlayerTextField, MediaPlayerVisualizer,
+        MediaPlayerTextField, MediaPlayerVisualizer, ModuleName,
     },
     services::{
         ReadOnlyService, Service, ServiceEvent,
@@ -14,7 +14,6 @@ use crate::{
             PlaybackStatus, PlayerCommand,
         },
     },
-    t,
     theme::use_theme,
     utils::{
         remote_value::{self, Remote},
@@ -22,6 +21,7 @@ use crate::{
     },
     xdg,
 };
+use ashell_i18n::t;
 use iced::{
     Color, Element, Length, Subscription, Task,
     alignment::Vertical,
@@ -348,7 +348,7 @@ impl MediaPlayer {
         container(match &self.service {
             None => Into::<Element<'a, Message>>::into(text(t!("media-player-not-connected"))),
             Some(service) => column!(
-                text(t!("media-player-heading")).size(font_size.lg),
+                text(t!("media-player-heading")).size(font_size.xl),
                 divider(),
                 container(scrollable(
                     column(service.players().iter().map(|d| {
@@ -589,26 +589,60 @@ impl MediaPlayer {
     }
 
     pub fn view(&'_ self) -> Option<Element<'_, Message>> {
-        let (space, font_size, palette) =
-            use_theme(|theme| (theme.space, theme.font_size, theme.palette));
+        let (space, radius, spacing, label_size, icon_size, palette) = use_theme(|theme| {
+            (
+                theme.space,
+                theme.radius,
+                theme.module_spacing(&ModuleName::MediaPlayer, theme.space.xs),
+                theme.module_font_size(&ModuleName::MediaPlayer, theme.font_size.sm),
+                theme.module_font_size(&ModuleName::MediaPlayer, theme.font_size.md),
+                theme.palette,
+            )
+        });
         self.active_player().map(|player| {
-            let has_text = self.config.indicator_format != MediaPlayerFormat::Icon;
+            let has_text = !matches!(
+                self.config.indicator_format,
+                MediaPlayerFormat::Icon | MediaPlayerFormat::Cover
+            );
+            let shows_cover = matches!(
+                self.config.indicator_format,
+                MediaPlayerFormat::Cover | MediaPlayerFormat::CoverAndText
+            );
+            let leading = || -> Element<'_, Message> {
+                let cover = shows_cover
+                    .then(|| player.metadata.as_ref()?.art_url.as_deref())
+                    .flatten()
+                    .and_then(|url| self.service.as_ref()?.get_cover(url));
+                match cover {
+                    Some(handle) => container(
+                        image(handle)
+                            .filter_method(image::FilterMethod::Linear)
+                            .height(Length::Fill)
+                            .border_radius(radius.sm),
+                    )
+                    .padding([space.xxs / 2.0, 0.0])
+                    .into(),
+                    None => icon(StaticIcon::MusicNote).size(icon_size).into(),
+                }
+            };
             let label = || {
                 container(
                     text(self.indicator_text(player))
                         .wrapping(text::Wrapping::None)
-                        .size(font_size.sm),
+                        .size(label_size),
                 )
                 .clip(true)
             };
 
             let content = match self.config.indicator_format {
-                MediaPlayerFormat::Icon => row![icon(StaticIcon::MusicNote)],
+                MediaPlayerFormat::Icon | MediaPlayerFormat::Cover => row![leading()],
                 MediaPlayerFormat::Text => row![label()],
-                MediaPlayerFormat::IconAndText => row![icon(StaticIcon::MusicNote), label()],
+                MediaPlayerFormat::IconAndText | MediaPlayerFormat::CoverAndText => {
+                    row![leading(), label()]
+                }
             }
             .align_y(Vertical::Center)
-            .spacing(space.xs)
+            .spacing(spacing)
             .height(Length::Fill);
 
             let active = player.state == PlaybackStatus::Playing && !self.bars.is_empty();
@@ -639,7 +673,7 @@ impl MediaPlayer {
                     let base: Element<'_, Message> = if has_text {
                         content.into()
                     } else {
-                        container(icon(StaticIcon::MusicNote))
+                        container(leading())
                             .center_x(Length::Fixed(VISUALIZER_BG_MIN_WIDTH))
                             .center_y(Length::Fill)
                             .into()
@@ -666,12 +700,12 @@ impl MediaPlayer {
                 }
                 Some(MediaPlayerVisualizer::Before) if active => row![beside_visualizer(), content]
                     .align_y(Vertical::Center)
-                    .spacing(space.xs)
+                    .spacing(spacing)
                     .height(Length::Fill)
                     .into(),
                 Some(MediaPlayerVisualizer::After) if active => row![content, beside_visualizer()]
                     .align_y(Vertical::Center)
-                    .spacing(space.xs)
+                    .spacing(spacing)
                     .height(Length::Fill)
                     .into(),
                 _ => content.into(),

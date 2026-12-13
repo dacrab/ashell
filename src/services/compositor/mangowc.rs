@@ -184,8 +184,12 @@ fn build_state(all: AllMonitors) -> CompositorState {
         monitors.push(CompositorMonitor {
             id: idx as i128,
             name: monitor.name.clone(),
+            focused: false,
             active_workspace_id: selected_ids.first().copied().unwrap_or(-1),
-            special_workspace_id: -1,
+            active_workspace_name: String::new(),
+            special_workspace_name: String::new(),
+            logical_size: None,
+            view_point: None,
         });
 
         // Prefer the focused monitor's data, else the first that has any.
@@ -211,7 +215,11 @@ fn build_state(all: AllMonitors) -> CompositorState {
         workspaces,
         monitors,
         active_workspace_ids,
+        // Several tags can be shown at once and Mango doesn't report which one
+        // holds focus.
+        focused_workspace_id: None,
         active_window,
+        windows: Vec::new(),
         keyboard_layout: keyboard_layout.unwrap_or_else(|| "Unknown".to_string()),
         submap,
     }

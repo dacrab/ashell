@@ -42,14 +42,14 @@ The `#[proxy]` macro generates an `AdapterProxy` struct with async methods for e
 | Service | Bus | D-Bus Service Name | Proxy File |
 |---------|-----|-------------------|------------|
 | Bluetooth | System | `org.bluez` | `crates/ashell-services/src/bluetooth/dbus.rs` |
-| Network (NM) | System | `org.freedesktop.NetworkManager` | `services/network/dbus.rs` |
-| Network (IWD) | System | `net.connman.iwd` | `services/network/iwd_dbus/` |
+| Network (NM) | System | `org.freedesktop.NetworkManager` | `crates/ashell-services/src/network/dbus.rs` |
+| Network (IWD) | System | `net.connman.iwd` | `crates/ashell-services/src/network/iwd_dbus/` |
 | UPower | System | `org.freedesktop.UPower` | `crates/ashell-services/src/upower/dbus.rs` |
-| Logind | System | `org.freedesktop.login1` | `services/logind.rs` |
+| Logind | System | `org.freedesktop.login1` | `crates/ashell-services/src/logind.rs` |
 | MPRIS | Session | `org.mpris.MediaPlayer2.*` | `services/mpris/dbus.rs` |
 | Tray | Session | `org.kde.StatusNotifierWatcher` | `services/tray/dbus.rs` |
-| Notifications | Session | `org.freedesktop.Notifications` | `services/notifications/dbus.rs` |
-| Brightness | System | `org.freedesktop.login1.Session` | `services/brightness.rs` |
+| Notifications | Session | `org.freedesktop.Notifications` | `crates/ashell-services/src/notifications/dbus.rs` |
+| Brightness | System | `org.freedesktop.login1.Session` | `crates/ashell-services/src/brightness/dbus.rs` |
 
 ## Common D-Bus Service Structure
 
@@ -89,14 +89,11 @@ fn subscribe() -> Subscription<ServiceEvent<Self>> {
 
 ## IWD Bindings
 
-The IWD (iNet Wireless Daemon) integration has the most extensive D-Bus bindings in the project, located in `services/network/iwd_dbus/`. This includes proxy definitions for:
+The IWD (iNet Wireless Daemon) integration has the most extensive D-Bus bindings in the project, located in `crates/ashell-services/src/network/iwd_dbus/`. This includes proxy definitions for:
 
 - `Station` — WiFi station management
 - `Network` — WiFi network connections
 - `Device` — Wireless device control
-- `Adapter` — Adapter power/state
-- `AgentManager` — Agent registration
-- `Agent` — Passphrase agent served by ashell for connecting to secured networks
 
 ## Signal Watching vs. Property Polling
 

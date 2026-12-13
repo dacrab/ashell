@@ -14,9 +14,9 @@ use crate::{
         icons::{StaticIcon, icon_button},
         styled_button,
     },
-    i18n::chrono_locale,
     theme::{AshellTheme, use_theme},
 };
+use ashell_i18n::chrono_locale;
 
 use super::{Message, Tempo};
 
@@ -122,7 +122,7 @@ impl Tempo {
                         selected_date.checked_sub_months(Months::new(1)),
                     )),
                 text(selected_date.format_localized("%B", locale).to_string())
-                    .size(theme.font_size.md)
+                    .size(theme.font_size.lg)
                     .width(Length::Fill)
                     .align_x(Horizontal::Center),
                 icon_button::<Message>(StaticIcon::RightChevron)
@@ -207,6 +207,7 @@ impl Tempo {
         ]
         .spacing(theme.space.md);
 
+        let timezone_format = self.timezone_list_format();
         let timezones = Column::with_children(
             self.config
                 .timezones
@@ -218,7 +219,7 @@ impl Tempo {
                             text(format!(
                                 "{}: {}",
                                 tz_name,
-                                self.time_str("%d %h %R", index, None)
+                                self.time_str(&timezone_format, index, None)
                             ))
                             .wrapping(text::Wrapping::Word),
                         )
@@ -233,7 +234,7 @@ impl Tempo {
                         styled_button(format!(
                             "{}: {}",
                             tz_name,
-                            self.time_str("%d %h %R", index, None)
+                            self.time_str(&timezone_format, index, None)
                         ))
                         .width(Length::Fill)
                         .on_press(Message::SetTimezone(index))
@@ -248,8 +249,12 @@ impl Tempo {
                 column!(
                     text(self.date.format_localized("%A", locale).to_string())
                         .size(theme.font_size.sm),
-                    text(self.date.format_localized("%d %B %Y", locale).to_string())
-                        .size(theme.font_size.md),
+                    text(
+                        self.date
+                            .format_localized(&self.menu_date_formats().header, locale)
+                            .to_string()
+                    )
+                    .size(theme.font_size.lg),
                 )
                 .spacing(theme.space.xs),
             ),)

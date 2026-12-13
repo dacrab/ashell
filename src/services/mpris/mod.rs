@@ -189,6 +189,7 @@ const PLAYERCTLD_SERVICE: &str = "org.mpris.MediaPlayer2.playerctld";
 // How long a player gets to act on `Raise()` (e.g. a browser switching to the
 // tab that plays the media) before the compositor is asked for its windows.
 const RAISE_SETTLE_DELAY: Duration = Duration::from_millis(150);
+const RETRY_DELAY: Duration = Duration::from_secs(5);
 
 type CoverDownloadFuture = BoxFuture<'static, Result<(String, anyhow::Result<Bytes>), Aborted>>;
 
@@ -387,10 +388,9 @@ impl MprisPlayerService {
             State::Init => Self::init(output).await,
             State::Active(data) => Self::active(output, data).await,
             State::Error => {
-                error!("MPRIS service error, retrying in 5 seconds");
+                debug!("MPRIS player service error, retrying in {RETRY_DELAY:?}");
 
-                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-
+                tokio::time::sleep(RETRY_DELAY).await;
                 State::Init
             }
         }
@@ -427,9 +427,8 @@ impl MprisPlayerService {
                     select! {
                         chunk = chunks.next().fuse() => {
                             let Some(chunk) = chunk else {
-                                // D-Bus event stream ended, restart listening
-                                // TODO: Should we go to Error state instead?
-                                break;
+                                debug!("MPRIS player event stream ended, reconnecting");
+                                return State::Error;
                             };
                             debug!("MPRIS player service receive events: {chunk:?}");
                             if chunk.contains(&DbusEvent::PlayersChanged) {

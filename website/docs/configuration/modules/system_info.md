@@ -18,6 +18,8 @@ For example, if the CPU usage is above 80%, the indicator will be red.
 
 By default, the module will display the CPU usage, memory usage, and temperature.
 
+Clicking the module opens a menu with every value, grouped into cards for CPU, memory, swap and temperature, for the disks, and for the network.
+
 ## Indicators
 
 Using the `indicators` configuration, you can select which indicators
@@ -80,7 +82,7 @@ You can change the display format using the `format` option in `[system_info.dis
 
 By default, all non-removable disks with available space are shown in the system info menu. You can use the `mounts` option in `[system_info.disk]` to specify which mount points to display.
 
-If `mounts` is not specified, all disks are shown (default behavior).
+If `mounts` is not specified, all disks are shown (default behavior). The disk card in the menu scrolls once the list is taller than 300 pixels, as it is on systems with many bind mounts.
 
 ```toml
 [system_info.disk]
@@ -138,8 +140,8 @@ The sensor is configured with a single `sensor` option that accepts either a sen
 
 Sensor type keywords (auto-detected):
 
-- `"Cpu"` (default) — CPU temperature (coretemp/k10temp)
-- `"Gpu"` — GPU temperature (amdgpu/nouveau)
+- `"Cpu"` (default) — CPU temperature (coretemp/k10temp, Qualcomm `cpu_*_thermal` on ARM)
+- `"Gpu"` — GPU temperature (amdgpu/nouveau, Qualcomm `gpu_*_thermal`/`gpuss_*_thermal` on ARM)
 - `"Acpi"` — ACPI thermal zone (acpitz)
 - `"Nvme"` — NVMe SSD temperature
 
@@ -203,7 +205,9 @@ Common sensor labels include:
 - `acpitz temp1` - ACPI thermal zone
 - `coretemp Package id 0` - Intel CPU temperature
 - `k10temp Tctl` / `k10temp Tdie` - AMD Ryzen CPU temperature
+- `cpu_0_0_0_thermal temp1` - Qualcomm Snapdragon (ARM) CPU temperature
 - `amdgpu edge` - AMD GPU temperature
+- `gpu_0_0_thermal temp1` - Qualcomm Snapdragon (ARM) Adreno GPU temperature
 - `nvme Composite MODEL_NAME` - NVMe SSD temperature (use model from `lsblk` output)
 
 ## Polling Interval

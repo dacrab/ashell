@@ -34,7 +34,7 @@ src/
 ├── app.rs               # App state, Elm update/view cycle
 ├── app/                 # top-level Message enum + OSD display info
 ├── config.rs            # configuration types (TOML deserialization)
-├── i18n.rs              # Fluent localization setup
+├── i18n.rs              # ashell's translation catalogs (CATALOGS)
 ├── ipc.rs               # Unix socket IPC (client + server + subscription)
 ├── osd.rs               # on-screen display overlay (volume, brightness, ...)
 ├── outputs.rs           # multi-monitor output management
@@ -45,17 +45,20 @@ src/
 │   └── settings/        # settings sub-panels (audio, network, bluetooth, power, brightness)
 ├── services/            # iced glue (ReadOnlyService/Service) + services not yet migrated to ashell-services
 │   ├── compositor/      # Hyprland/Niri/generic Wayland abstraction
-│   ├── network/         # NetworkManager + IWD backends
 │   ├── notifications/   # notification daemon
 │   ├── mpris/           # media player control
 │   ├── tray/            # system tray
-│   └── ...              # audio, bluetooth, brightness, privacy, idle_inhibitor, logind, throttle, upower, xdg_icons
+│   └── ...              # airplane, audio, bluetooth, brightness, network, privacy, idle_inhibitor, logind, throttle, upower, xdg_icons
 └── utils/
 crates/
-└── ashell-services/     # UI-agnostic services (no iced dependency), e.g. bluetooth, upower
+├── ashell-i18n/         # localization: locale/unit system, catalog loading, t!() macro
+└── ashell-services/     # UI-agnostic services (no iced dependency), e.g. airplane, audio, bluetooth, brightness, idle_inhibitor, logind, network, privacy, upower
+experimental/            # ashell-experimental (Guido + styletto) and its Zola site; a Cargo workspace of its own
 ```
 
-The repo is a Cargo workspace: the root package is the `ashell` binary, `crates/ashell-services` is a library member.
+The repo is a Cargo workspace: the root package is the `ashell` binary, the crates in `crates/` are library members.
+`experimental/` is outside it, with its own `Cargo.toml` and `Cargo.lock`: ashell's `make check` and CI do not build it; run its checks from `experimental/` (see `experimental/README.md`).
+Each app brings its own catalogs: it passes them to `Localizer::resolve` and has an `i18n.toml` whose `assets_dir` points to them, since `t!()` validates keys at compile time against `{assets_dir}/en-US/{domain}.ftl` of the calling crate. The domain defaults to the crate name with `-` replaced by `_`; at runtime only the catalogs passed to `resolve` count.
 
 ## Key system dependencies
 
@@ -82,6 +85,7 @@ Scope examples: `fix(brightness)`, `feat(system_info)`, `fix(network)`
 
 - **User docs:** `website/` (Docusaurus) → https://malpenzibo.github.io/ashell/
 - **Versioned docs:** `website/versioned_docs/` are frozen snapshots of past releases. **Never modify them** — only update `website/docs/` (the "next" version).
+- Don't add links to GitHub issues or PRs in the docs.
 - **Developer guide:** `docs/` (mdbook) → https://malpenzibo.github.io/ashell/dev-guide/
 - The developer guide is AI-generated but primarily written for human readers.
 - **Most useful docs for AI agents:** architecture overview, build.rs font subsetting, anatomy-of-a-module. These capture patterns that aren't obvious from the code alone.
@@ -91,16 +95,17 @@ Scope examples: `fix(brightness)`, `feat(system_info)`, `fix(network)`
 
 - AI contributions are accepted. Frontier-class models are strongly recommended but not mandatory.
 - **You own your code:** regardless of tools used, be able to explain every change. Run `make check` before pushing.
+- **Before opening a PR** (`gh pr create` or any other way): read `.agents/skills/prepare-pr/SKILL.md` and follow its steps. Agents that support skills load it as the `prepare-pr` skill.
 - **Discuss before implementing:** open an issue or comment before working on features or large changes.
 - **Small incremental PRs:** code review is manual and done in maintainers' free time — big diffs take much longer to review.
 - **After review feedback:** focus AI narrowly on commented elements only — don't let it modify already-reviewed code.
-- **Keep docs in sync:** when a PR changes behavior that impacts documentation (README, mdbook, CLAUDE.md, website), update the relevant docs in the same PR.
+- **Keep docs in sync:** when a PR changes behavior that impacts documentation (README, mdbook, AGENTS.md, website), update the relevant docs in the same PR.
 - Full policy: `docs/src/contributing/ai-assisted-contributions.md`
 
 ## Architecture patterns
 
 - **Elm architecture:** `App` struct holds all state. `Message` enum drives updates. `update()` returns `Task<Message>` for async work.
-- **Services** are backend abstractions (D-Bus, IPC). Two traits: `ReadOnlyService` and `Service` (mutable). Services moved to `ashell-services` expose a plain API with no trait (a cloneable handle with `execute(command)` and an updates `Stream` that starts with the current state); a module in `src/services/` wraps each one into the iced traits.
+- **Services** are backend abstractions (D-Bus, IPC). Two traits: `ReadOnlyService` and `Service` (mutable). Services moved to `ashell-services` expose a plain API with no trait (a cloneable handle with `execute(command)` and an updates `Stream` that starts with the current state); a module in `src/services/` wraps each one into the iced traits. Two exceptions start from their module's config: weather, whose query comes from the Tempo config, so `modules/tempo` subscribes to its stream directly; and notifications, whose daemon starts with the history limit and the blocklist, so `src/services/notifications.rs` is a plain subscription taking that config, with no trait.
 - **Modules** are UI components (workspaces, clock, settings). Each implements `view()` returning iced `Element`.
 - **Compositor abstraction:** the `CompositorChoice` enum routes to per-backend modules (Hyprland, Niri, generic Wayland), each exposing `is_available`/`run_listener`/`execute_command`, auto-detected at runtime.
 - **Config hot-reload:** inotify file watcher triggers `ConfigChanged` message on config file changes.

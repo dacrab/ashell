@@ -1,0 +1,226 @@
+## Tempo
+tempo-feels-like = Ressenti { $value }{ $unit }
+tempo-humidity = Humidité
+tempo-wind = Vent
+
+## Weather conditions (Open-Meteo's WMO codes)
+weather-clear-sky = Ciel dégagé
+weather-mainly-clear = Plutôt dégagé
+weather-partly-cloudy = Partiellement nuageux
+weather-overcast = Couvert
+weather-fog = Brouillard
+weather-fog-rime = Brouillard givrant
+weather-drizzle-light = Bruine légère
+weather-drizzle-moderate = Bruine modérée
+weather-drizzle-dense = Bruine dense
+weather-drizzle-freezing-light = Bruine verglaçante légère
+weather-drizzle-freezing-dense = Bruine verglaçante dense
+weather-rain-slight = Pluie faible
+weather-rain-moderate = Pluie modérée
+weather-rain-heavy = Pluie forte
+weather-rain-freezing-light = Pluie verglaçante légère
+weather-rain-freezing-heavy = Pluie verglaçante forte
+weather-snow-slight = Chute de neige faible
+weather-snow-moderate = Chute de neige modérée
+weather-snow-heavy = Chute de neige forte
+weather-snow-grains = Neige en grains
+weather-rain-showers-slight = Averses de pluie faibles
+weather-rain-showers-moderate = Averses de pluie modérées
+weather-rain-showers-violent = Averses de pluie violentes
+weather-snow-showers-slight = Averses de neige faibles
+weather-snow-showers-heavy = Averses de neige fortes
+weather-thunderstorm = Orage faible ou modéré
+weather-thunderstorm-hail-slight = Orage avec grêle légère
+weather-thunderstorm-hail-heavy = Orage avec grêle forte
+weather-unknown = Condition météo inconnue
+
+## Settings
+settings-power-suspend = Mettre en veille
+settings-power-hibernate = Hiberner
+settings-power-reboot = Redémarrer
+settings-power-shutdown = Éteindre
+settings-power-logout = Déconnexion
+settings-power-full-in = Pleine dans { $duration }
+settings-power-empty-in = Vide dans { $duration }
+settings-power-profile-balanced = Équilibré
+settings-power-profile-performance = Performance
+settings-power-profile-power-saver = Économie d'énergie
+settings-power-status-charging = En charge
+settings-power-status-not-charging = Pas en charge
+settings-power-status-full = Pleine
+settings-bluetooth = Bluetooth
+settings-bluetooth-known-devices = Appareils connus
+settings-bluetooth-available = Disponibles
+settings-bluetooth-pair = Appairer
+settings-bluetooth-no-devices = Aucun appareil trouvé
+settings-scanning = Recherche en cours…
+settings-power = Énergie
+settings-power-lock = Verrouiller
+settings-power-mode = Mode puissance
+settings-on = Activé
+settings-off = Désactivé
+settings-audio-output = Sortie
+settings-audio-input = Entrée
+settings-bluetooth-off = Bluetooth désactivé
+settings-connected = Connecté
+settings-disconnected = Déconnecté
+settings-wifi-secured = Sécurisé
+settings-wifi-open = Ouvert
+settings-wifi-share = Partager
+settings-wifi-share-title = Partager le Wi-Fi
+settings-wifi-share-hint =
+    Scannez ce QR code avec un autre appareil pour rejoindre
+    « { $ssid } »
+settings-wifi-share-password = Mot de passe Wi-Fi :
+settings-wifi-share-open = Réseau ouvert : aucun mot de passe requis.
+settings-wifi-share-unavailable = Le mot de passe de ce réseau n'est pas lisible, il ne peut donc pas être partagé.
+settings-wifi-share-unsupported = La méthode d'authentification de ce réseau ne peut pas être partagée par QR code.
+settings-wifi-share-error = Impossible de lire le mot de passe Wi-Fi.
+settings-power-profile-power-saver-description = Performances et consommation d’énergie réduites
+settings-power-profile-balanced-description = Performances et consommation d’énergie normales
+settings-power-profile-performance-description = Performances et consommation d’énergie élevées
+settings-wifi = Wi-Fi
+settings-wifi-off = Wi-Fi désactivé
+settings-wifi-no-networks = Aucun réseau trouvé
+settings-wifi-saved = Enregistré
+settings-wifi-count =
+    { $count ->
+        [one] { $count } réseau
+       *[other] { $count } réseaux
+    }
+settings-wifi-password-required = Authentification requise
+settings-wifi-password = Mot de passe
+settings-wifi-connect = Se connecter
+settings-wifi-open-network = Réseau ouvert
+settings-wifi-open-network-warning =
+    « { $ssid } » est un réseau ouvert. Les données envoyées via cette connexion peuvent être visibles par d'autres.
+    Voulez-vous tout de même vous connecter ?
+settings-wifi-connect-once = Se connecter uniquement cette fois
+settings-cancel = Annuler
+settings-vpn = VPN
+settings-vpn-connected =
+    { $count ->
+        [one] { $count } VPN connecté
+       *[other] { $count } VPN connectés
+    }
+settings-airplane = Mode avion
+
+## The config window
+config-settings = Paramètres
+config-page-bar = Barre
+config-page-look = Apparence
+config-edge-top = Haut
+config-edge-bottom = Bas
+config-welcome-title = Bienvenue dans ashell
+config-welcome-about = Une barre d'état pour Wayland dont chaque partie, de la place de ses groupes à l'ouverture de ses panneaux, est écrite dans un seul fichier que vous pouvez lire et modifier.
+config-start-from = Partez de l'une de ces barres et personnalisez-la à l'étape suivante. Rien n'est définitif : vous pouvez revenir ici quand vous le souhaitez.
+config-look-title = Personnalisez-la
+config-look-about = Les couleurs, les formes et les polices. Cette fenêtre et la barre montrent chaque changement dès que vous le faites.
+config-back = Précédent
+config-next = Suivant
+config-done = Terminé
+config-own = Votre barre est écrite à la main. Choisir une disposition la met de côté, et Personnalisée la rétablit.
+config-group-layout = Disposition
+config-group-edge = Bord
+config-group-theme = Thème
+config-group-shapes = Formes
+config-group-fonts = Polices
+config-layout-ashell = L'ashell actuel
+config-layout-ashell-about = Trois îlots le long du bord
+config-layout-solid = Barre pleine
+config-layout-solid-about = Une barre plate d'un côté à l'autre
+config-layout-floating = Barre flottante
+config-layout-floating-about = Un îlot aussi long que la barre
+config-layout-morph = Îlot changeant
+config-layout-morph-about = Un îlot qui se transforme en ses panneaux
+config-layout-custom = Personnalisée
+config-layout-custom-about = Votre barre, écrite à la main
+config-no-main-bar = la configuration n'a pas de [bar.main] à déplacer
+config-look-not-imported = il existe déjà, et la configuration ne l'importe pas
+
+## styletto's words: its components ask for them by these keys
+styletto-source-preset = Préréglage
+styletto-source-seed = Couleur de base
+styletto-source-wallpaper = Fond d'écran
+styletto-source-custom = Personnalisées
+styletto-mode-light = Clair
+styletto-mode-dark = Sombre
+styletto-mode-auto = Auto
+styletto-density-compact = Compacte
+styletto-density-default = Par défaut
+styletto-density-comfortable = Confortable
+styletto-shape-square = Carrée
+styletto-shape-soft = Douce
+styletto-shape-round = Ronde
+styletto-material-solid = Opaque
+styletto-material-translucent = Translucide
+styletto-material-glass = Verre
+styletto-motion-full = Complètes
+styletto-motion-reduced = Réduites
+styletto-motion-none = Aucune
+styletto-variant-tonal-spot = Tons dominants
+styletto-variant-vibrant = Vive
+styletto-variant-expressive = Expressive
+styletto-variant-content = Contenu
+styletto-variant-fidelity = Fidèle
+styletto-variant-neutral = Neutre
+styletto-variant-monochrome = Monochrome
+styletto-variant-rainbow = Arc-en-ciel
+styletto-variant-fruit-salad = Salade de fruits
+styletto-contrast-standard = Standard
+styletto-contrast-medium = Moyen
+styletto-contrast-high = Élevé
+styletto-setting-colours = Couleurs
+styletto-setting-mode = Mode
+styletto-setting-density = Densité
+styletto-setting-shape = Forme
+styletto-setting-material = Matière
+styletto-setting-motion = Animations
+styletto-setting-preset = Préréglage
+styletto-setting-flavour = Déclinaison
+styletto-setting-accent = Couleur d'accentuation
+styletto-setting-variant = Variante
+styletto-setting-contrast = Contraste
+styletto-setting-seed = Couleur de base
+styletto-setting-wallpaper = Fond d'écran
+styletto-setting-sans = Sans empattement
+styletto-setting-mono = Chasse fixe
+styletto-group-theme = Thème
+styletto-group-layout = Disposition
+styletto-group-fonts = Polices
+styletto-note-system-preset = Système : { $theme } { $flavour }
+styletto-note-system-custom-dark = Système : vos couleurs sombres
+styletto-note-system-custom-light = Système : vos couleurs claires
+styletto-note-system-wallpaper-dark = Système : les couleurs sombres du fond d'écran
+styletto-note-system-wallpaper-light = Système : les couleurs claires du fond d'écran
+styletto-note-system-seed-dark = Système : les couleurs sombres de la couleur de base
+styletto-note-system-seed-light = Système : les couleurs claires de la couleur de base
+styletto-note-no-system-preset = Aucune préférence système : { $theme } { $flavour }
+styletto-note-no-system-custom-dark = Aucune préférence système : vos couleurs sombres
+styletto-note-no-system-custom-light = Aucune préférence système : vos couleurs claires
+styletto-note-no-system-wallpaper-dark = Aucune préférence système : les couleurs sombres du fond d'écran
+styletto-note-no-system-wallpaper-light = Aucune préférence système : les couleurs claires du fond d'écran
+styletto-note-no-system-seed-dark = Aucune préférence système : les couleurs sombres de la couleur de base
+styletto-note-no-system-seed-light = Aucune préférence système : les couleurs claires de la couleur de base
+styletto-note-showing-preset = Affichage : { $theme } { $flavour }
+styletto-note-showing-custom-dark = Affichage : vos couleurs sombres
+styletto-note-showing-custom-light = Affichage : vos couleurs claires
+styletto-note-showing-wallpaper-dark = Affichage : les couleurs sombres du fond d'écran
+styletto-note-showing-wallpaper-light = Affichage : les couleurs claires du fond d'écran
+styletto-note-showing-seed-dark = Affichage : les couleurs sombres de la couleur de base
+styletto-note-showing-seed-light = Affichage : les couleurs claires de la couleur de base
+styletto-side-light = Clair
+styletto-side-dark = Sombre
+styletto-side-showing = Affiché
+styletto-note-no-light-flavour = { $theme } n'a pas de déclinaison claire : la sombre est affichée à la place.
+styletto-note-no-dark-flavour = { $theme } n'a pas de déclinaison sombre : la claire est affichée à la place.
+styletto-copy-preset = Copier depuis le préréglage
+styletto-wallpaper-placeholder = ~/Images/fond.jpg
+styletto-wallpaper-none = Choisissez-en un, ou saisissez un chemin puis Entrée
+styletto-wallpaper-reading = Lecture…
+styletto-wallpaper-no-colour = Aucune couleur trouvée
+styletto-wallpaper-unreadable = Illisible
+styletto-font-system = Système
+styletto-font-not-installed = Non installée
+styletto-font-no-semibold = Pas de demi-gras : la graisse la plus proche
+styletto-font-search = Rechercher parmi les polices installées

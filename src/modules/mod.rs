@@ -2,16 +2,21 @@ use crate::{
     app::{App, Message},
     components::animated_size,
     components::menu::MenuType,
-    components::{Button, Handler, module_group, module_item},
+    components::{MouseButton, PressHandler, module_group, module_item},
     config::{MediaPlayerButtonAction, MediaPlayerScrollAction, ModuleDef, ModuleName},
-    theme::use_theme,
+    theme::{IslandStyle, use_theme},
 };
-use iced::{Alignment, Element, Length, Subscription, SurfaceId, widget::Row};
+use iced::{
+    Alignment, Element, Length, Subscription, SurfaceId, Theme,
+    widget::{Row, container},
+};
 
 pub mod custom_module;
 pub mod keyboard_layout;
+pub mod keyboard_locks;
 pub mod keyboard_submap;
 pub mod media_player;
+pub mod minimap;
 pub mod notifications;
 pub mod privacy;
 pub mod settings;
@@ -39,12 +44,14 @@ impl ModuleAction {
         Self::ToggleMenu(menu_type)
     }
 
-    fn into_handler<'a>(self, id: SurfaceId) -> Handler<'a, Message> {
+    fn into_handler<'a>(self, id: SurfaceId) -> PressHandler<'a, Message> {
         match self {
-            Self::Message(message) => Handler::Message(*message),
-            Self::ToggleMenu(menu_type) => Handler::WithPosition(Box::new(move |button_ui_ref| {
-                Message::ToggleMenu(menu_type.clone(), id, button_ui_ref)
-            })),
+            Self::Message(message) => PressHandler::Message(*message),
+            Self::ToggleMenu(menu_type) => {
+                PressHandler::WithPosition(Box::new(move |button_ui_ref| {
+                    Message::ToggleMenu(menu_type.clone(), id, button_ui_ref)
+                }))
+            }
         }
     }
 }
@@ -77,6 +84,11 @@ impl ModulePress {
 
     fn right_message(mut self, message: Message) -> Self {
         self.on_right_press = Some(ModuleAction::message(message));
+        self
+    }
+
+    fn middle_message(mut self, message: Message) -> Self {
+        self.on_middle_press = Some(ModuleAction::message(message));
         self
     }
 
@@ -130,29 +142,42 @@ impl App {
 
     fn build_module_item<'a>(
         id: SurfaceId,
+        module_name: &ModuleName,
         content: Element<'a, Message>,
         press: Option<ModulePress>,
+        island_style: IslandStyle,
     ) -> Element<'a, Message> {
+        let content = match use_theme(|t| t.module_text_color(module_name)) {
+            Some(text_color) => container(content)
+                .style(move |t: &Theme| container::Style {
+                    text_color: Some(text_color.color(t)),
+                    ..container::Style::default()
+                })
+                .into(),
+            None => content,
+        };
+
         let content = if use_theme(|t| t.animations_enabled) {
             animated_size(content).into()
         } else {
             content
         };
+
         let Some(press) = press else {
-            return module_item(content).into();
+            return module_item(content, island_style).into();
         };
 
-        module_item(content)
+        module_item(content, island_style)
             .set_handler(
-                Button::Press,
+                MouseButton::Press,
                 press.on_press.map(|action| action.into_handler(id)),
             )
             .set_handler(
-                Button::RightPress,
+                MouseButton::RightPress,
                 press.on_right_press.map(|action| action.into_handler(id)),
             )
             .set_handler(
-                Button::MiddlePress,
+                MouseButton::MiddlePress,
                 press.on_middle_press.map(|action| action.into_handler(id)),
             )
             .set_scroll_up(press.on_scroll_up.map(|message| *message))
@@ -165,8 +190,14 @@ impl App {
         id: SurfaceId,
         module_name: &'a ModuleName,
     ) -> Option<Element<'a, Message>> {
+        let island_style = use_theme(|t| t.module_island_style(module_name));
         self.get_module_view(id, module_name)
-            .map(|(content, action)| module_group(Self::build_module_item(id, content, action)))
+            .map(|(content, action)| {
+                module_group(
+                    Self::build_module_item(id, module_name, content, action, island_style),
+                    island_style,
+                )
+            })
     }
 
     fn group_module_wrapper<'a>(
@@ -176,19 +207,27 @@ impl App {
     ) -> Option<Element<'a, Message>> {
         let modules: Vec<_> = group
             .iter()
-            .filter_map(|module| self.get_module_view(id, module))
+            .filter_map(|module| {
+                self.get_module_view(id, module)
+                    .map(|(content, action)| (module, content, action))
+            })
             .collect();
 
         if modules.is_empty() {
             None
         } else {
+            let (island_style, spacing) =
+                use_theme(|t| (t.group_island_style(), t.group_spacing()));
             let items = Row::with_children(
                 modules
                     .into_iter()
-                    .map(|(content, action)| Self::build_module_item(id, content, action))
+                    .map(|(module, content, action)| {
+                        Self::build_module_item(id, module, content, action, island_style)
+                    })
                     .collect::<Vec<_>>(),
-            );
-            Some(module_group(items.into()))
+            )
+            .spacing(spacing);
+            Some(module_group(items.into(), island_style))
         }
     }
 
@@ -198,60 +237,48 @@ impl App {
         module_name: &'a ModuleName,
     ) -> Option<(Element<'a, Message>, Option<ModulePress>)> {
         match module_name {
-            ModuleName::Custom(name) => self.custom.get(name).map(|custom| {
-                let action = match custom.module_type() {
-                    crate::config::CustomModuleType::Text => None,
-                    crate::config::CustomModuleType::Button => {
-                        let name = name.clone();
-                        Some(ModulePress {
-                            on_press: Some(ModuleAction::message(Message::Custom(
-                                name.clone(),
+            ModuleName::Custom(name) => self
+                .custom
+                .get(name)
+                .filter(|custom| custom.is_visible())
+                .map(|custom| {
+                    let action = match custom.module_type() {
+                        crate::config::CustomModuleType::Text => None,
+                        crate::config::CustomModuleType::Button => {
+                            let custom_message = |message| Message::Custom(name.clone(), message);
+                            let mut press = ModulePress::message(custom_message(
                                 custom_module::Message::LaunchCommand,
-                            ))),
-                            on_right_press: custom.config.on_right_click.as_ref().map(|_| {
-                                ModuleAction::message(Message::Custom(
-                                    name.clone(),
+                            ));
+                            if custom.config.on_right_click.is_some() {
+                                press = press.right_message(custom_message(
                                     custom_module::Message::LaunchRightClickCommand,
-                                ))
-                            }),
-                            on_middle_press: custom.config.on_middle_click.as_ref().map(|_| {
-                                ModuleAction::message(Message::Custom(
-                                    name.clone(),
+                                ));
+                            }
+                            if custom.config.on_middle_click.is_some() {
+                                press = press.middle_message(custom_message(
                                     custom_module::Message::LaunchMiddleClickCommand,
-                                ))
-                            }),
-                            on_scroll_up: custom
-                                .config
-                                .on_scroll_up
-                                .as_ref()
-                                .map(|_| {
-                                    Message::Custom(
-                                        name.clone(),
-                                        custom_module::Message::LaunchScrollUpCommand,
-                                    )
-                                })
-                                .map(Box::new),
-                            on_scroll_down: custom
-                                .config
-                                .on_scroll_down
-                                .as_ref()
-                                .map(|_| {
-                                    Message::Custom(
-                                        name,
-                                        custom_module::Message::LaunchScrollDownCommand,
-                                    )
-                                })
-                                .map(Box::new),
-                        })
-                    }
-                };
-                (
-                    custom
-                        .view(id)
-                        .map(|msg| Message::Custom(name.clone(), msg)),
-                    action,
-                )
-            }),
+                                ));
+                            }
+                            if custom.config.on_scroll_up.is_some() {
+                                press = press.scroll_up(custom_message(
+                                    custom_module::Message::LaunchScrollUpCommand,
+                                ));
+                            }
+                            if custom.config.on_scroll_down.is_some() {
+                                press = press.scroll_down(custom_message(
+                                    custom_module::Message::LaunchScrollDownCommand,
+                                ));
+                            }
+                            Some(press)
+                        }
+                    };
+                    (
+                        custom
+                            .view(id)
+                            .map(|msg| Message::Custom(name.clone(), msg)),
+                        action,
+                    )
+                }),
             ModuleName::Updates => self.updates.as_ref().map(|updates| {
                 (
                     updates.view().map(Message::Updates),
@@ -270,6 +297,10 @@ impl App {
                     None,
                 )
             }),
+            ModuleName::Minimap => self
+                .minimap
+                .view(id, &self.outputs)
+                .map(|view| (view.map(Message::Minimap), None)),
             ModuleName::SystemInfo => Some((
                 self.system_info.view().map(Message::SystemInfo),
                 Some(ModulePress::menu(MenuType::SystemInfo)),
@@ -286,6 +317,10 @@ impl App {
                 .keyboard_submap
                 .view()
                 .map(|view| (view.map(Message::KeyboardSubmap), None)),
+            ModuleName::KeyboardLocks => self
+                .keyboard_locks
+                .view()
+                .map(|view| (view.map(Message::KeyboardLocks), None)),
             ModuleName::Tray => self
                 .tray
                 .view(id)
@@ -375,6 +410,7 @@ impl App {
             ModuleName::WindowTitle => {
                 Some(self.window_title.subscription().map(Message::WindowTitle))
             }
+            ModuleName::Minimap => Some(self.minimap.subscription().map(Message::Minimap)),
             ModuleName::SystemInfo => {
                 Some(self.system_info.subscription().map(Message::SystemInfo))
             }
@@ -388,6 +424,11 @@ impl App {
                     .subscription()
                     .map(Message::KeyboardSubmap),
             ),
+            ModuleName::KeyboardLocks => Some(
+                self.keyboard_locks
+                    .subscription()
+                    .map(Message::KeyboardLocks),
+            ),
             ModuleName::Tray => Some(self.tray.subscription().map(Message::Tray)),
             ModuleName::Tempo => Some(self.tempo.subscription().map(Message::Tempo)),
             ModuleName::Privacy => Some(self.privacy.subscription().map(Message::Privacy)),
@@ -396,12 +437,35 @@ impl App {
                     .subscription(self.outputs.menu_of_type_is_open(&MenuType::MediaPlayer))
                     .map(Message::MediaPlayer),
             ),
-            ModuleName::Settings => Some(self.settings.subscription().map(Message::Settings)),
+            // Always subscribed, by App::subscription
+            ModuleName::Settings => None,
             ModuleName::Notifications => Some(
                 self.notifications
                     .subscription()
                     .map(Message::Notifications),
             ),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builders_bind_the_expected_buttons() {
+        let press = ModulePress::menu(MenuType::Settings)
+            .right_message(Message::None)
+            .middle_message(Message::None);
+
+        assert!(matches!(press.on_press, Some(ModuleAction::ToggleMenu(_))));
+        assert!(matches!(
+            press.on_right_press,
+            Some(ModuleAction::Message(_))
+        ));
+        assert!(matches!(
+            press.on_middle_press,
+            Some(ModuleAction::Message(_))
+        ));
     }
 }

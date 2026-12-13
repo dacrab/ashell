@@ -1,7 +1,7 @@
 use crate::{
     components::{ButtonUIRef, menu::MenuType},
     config::Config,
-    ipc::IpcCommand,
+    ipc::{IpcCommand, Reply},
     modules::{self, custom_module},
     osd,
 };
@@ -18,9 +18,11 @@ pub enum Message {
     Updates(modules::updates::Message),
     Workspaces(modules::workspaces::Message),
     WindowTitle(modules::window_title::Message),
+    Minimap(modules::minimap::Message),
     SystemInfo(modules::system_info::Message),
     KeyboardLayout(modules::keyboard_layout::Message),
     KeyboardSubmap(modules::keyboard_submap::Message),
+    KeyboardLocks(modules::keyboard_locks::Message),
     Tray(modules::tray::Message),
     Tempo(modules::tempo::Message),
     Privacy(modules::privacy::Message),
@@ -29,10 +31,12 @@ pub enum Message {
     Notifications(modules::notifications::Message),
     Osd(osd::Message),
     IpcOsdCommand(IpcCommand),
+    IpcQuery(IpcCommand, Reply),
     OutputEvent(OutputEvent),
     CloseAllMenus,
     ResumeFromSleep,
     None,
     ToggleVisibility,
+    SetVisibility(bool),
     LoadConfig(PathBuf),
 }

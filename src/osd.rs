@@ -10,10 +10,10 @@ use crate::{
     components::icons::{Icon, StaticIcon},
     config::{OsdConfig, Surface},
     modules::settings::audio::AudioSettings,
-    modules::settings::network::NetworkSettings,
-    t,
+    services::{airplane, idle_inhibitor},
     theme::{surface_border, use_theme},
 };
+use ashell_i18n::t;
 
 pub struct Osd {
     config: OsdConfig,
@@ -133,8 +133,8 @@ impl Osd {
             OsdKind::Volume => AudioSettings::speaker_icon(state.muted, state.value, overdrive),
             OsdKind::Microphone => AudioSettings::microphone_icon(state.muted),
             OsdKind::Brightness => StaticIcon::Brightness,
-            OsdKind::Airplane => NetworkSettings::airplane_mode_icon(state.muted),
-            OsdKind::IdleInhibitor => StaticIcon::idle_inhibitor(state.muted),
+            OsdKind::Airplane => airplane::icon(state.muted),
+            OsdKind::IdleInhibitor => idle_inhibitor::icon(state.muted),
         };
 
         let show_percentage = match state.kind {

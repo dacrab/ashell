@@ -7,40 +7,25 @@ use crate::{
         spinning_icon::spinning_icon,
         styled_button, toggler,
     },
-    config::SettingsFormat,
+    config::{NetworkBackend, SettingsFormat},
     services::{
         ReadOnlyService, Service, ServiceEvent,
         network::{
-            AccessPointData, ActiveConnectionInfo, KnownConnection, NetworkCommand, NetworkEvent,
-            NetworkService, PskOutcome, Vpn, dbus::ConnectivityState, frequency_band,
+            AccessPointData, ActiveConnectionInfo, ActiveConnectionInfoExt, Band,
+            ConnectivityState, NetworkCommand, NetworkEvent, NetworkService, PasswordReply,
+            PasswordRequest, PasswordRequestId, PskOutcome, Redacted, Vpn, wifi_icon,
+            wifi_lock_icon,
         },
     },
-    t,
     theme::use_theme,
     utils::IndicatorState,
 };
+use ashell_i18n::t;
 use iced::{
     Alignment, Element, Length, Padding, Subscription, SurfaceId, Task, Theme,
     widget::{Column, column, container, row, text},
 };
 use log::{info, warn};
-
-static WIFI_SIGNAL_ICONS: [StaticIcon; 6] = [
-    StaticIcon::Wifi0,
-    StaticIcon::Wifi1,
-    StaticIcon::Wifi2,
-    StaticIcon::Wifi3,
-    StaticIcon::Wifi4,
-    StaticIcon::Wifi5,
-];
-
-static WIFI_LOCK_SIGNAL_ICONS: [StaticIcon; 5] = [
-    StaticIcon::WifiLock1,
-    StaticIcon::WifiLock2,
-    StaticIcon::WifiLock3,
-    StaticIcon::WifiLock4,
-    StaticIcon::WifiLock5,
-];
 
 fn get_connectivity_state(
     connectivity: ConnectivityState,
@@ -50,35 +35,6 @@ fn get_connectivity_state(
         (_, IndicatorState::Warning) => IndicatorState::Warning,
         (ConnectivityState::None, _) => IndicatorState::Danger,
         _ => IndicatorState::Normal,
-    }
-}
-
-impl ActiveConnectionInfo {
-    pub fn get_wifi_icon(signal: u8) -> StaticIcon {
-        let clamped_signal = signal.min(100);
-        WIFI_SIGNAL_ICONS[1 + f32::round(clamped_signal as f32 / 100. * 4.) as usize]
-    }
-
-    pub fn get_wifi_lock_icon(signal: u8) -> StaticIcon {
-        let clamped_signal = signal.min(100);
-        WIFI_LOCK_SIGNAL_ICONS[f32::round(clamped_signal as f32 / 100. * 4.) as usize]
-    }
-
-    pub fn get_icon(&self) -> StaticIcon {
-        match self {
-            Self::WiFi { strength, .. } => Self::get_wifi_icon(*strength),
-            Self::Wired { .. } => StaticIcon::Ethernet,
-            Self::Vpn { .. } => StaticIcon::Vpn,
-        }
-    }
-
-    pub fn get_indicator_state(&self) -> IndicatorState {
-        match self {
-            Self::WiFi {
-                strength: 0 | 1, ..
-            } => IndicatorState::Warning,
-            _ => IndicatorState::Normal,
-        }
     }
 }
 
@@ -93,7 +49,6 @@ pub enum Message {
     RequestWiFiPassword(SurfaceId, String),
     ConfirmOpenNetwork(String),
     ToggleVpn(Vpn),
-    ToggleAirplaneMode,
     OpenMore,
     ToggleWifiMenu,
     ToggleVPNMenu,
@@ -101,18 +56,26 @@ pub enum Message {
     PasswordDialogConfirmed(String, String),
     OpenNetworkDialogConfirmed(String, bool),
     ShareActiveWifi,
+    /// `outcome` is `None` when reading the passphrase failed.
+    Psk {
+        ssid: String,
+        outcome: Option<PskOutcome>,
+    },
     ConfigReloaded(NetworkSettingsConfig),
 }
 
 pub enum Action {
     None,
-    RequestPasswordForSSID(String),
     RequestPassword(SurfaceId, String),
+    PasswordRequestsChanged,
     ConfirmOpenNetwork(String),
     Command(Task<Message>),
     ToggleWifiMenu,
     ToggleVpnMenu,
-    OpenShareWifiDialog { ssid: String, outcome: PskOutcome },
+    OpenShareWifiDialog {
+        ssid: String,
+        outcome: Option<PskOutcome>,
+    },
     CloseSubMenu(Task<Message>),
     CloseMenu(SurfaceId),
 }
@@ -121,22 +84,25 @@ pub enum Action {
 pub struct NetworkSettingsConfig {
     pub wifi_more_cmd: Option<String>,
     pub vpn_more_cmd: Option<String>,
-    pub remove_airplane_btn: bool,
     pub indicator_format: SettingsFormat,
+    pub backend: NetworkBackend,
+    pub password_agent: bool,
 }
 
 impl NetworkSettingsConfig {
     pub fn new(
         wifi_more_cmd: Option<String>,
         vpn_more_cmd: Option<String>,
-        remove_airplane_btn: bool,
         indicator_format: SettingsFormat,
+        backend: NetworkBackend,
+        password_agent: bool,
     ) -> Self {
         Self {
             wifi_more_cmd,
             vpn_more_cmd,
-            remove_airplane_btn,
             indicator_format,
+            backend,
+            password_agent,
         }
     }
 }
@@ -156,8 +122,50 @@ impl NetworkSettings {
         }
     }
 
-    pub fn is_airplane_mode(&self) -> Option<bool> {
-        self.service.as_ref().map(|s| s.airplane_mode)
+    /// Whether Wi-Fi is on, `None` without a Wi-Fi device.
+    pub fn wifi_enabled(&self) -> Option<bool> {
+        self.service
+            .as_ref()
+            .filter(|service| service.wifi_present)
+            .map(|service| service.wifi_enabled)
+    }
+
+    /// Turns Wi-Fi on or off, `None` when it already is or there's no Wi-Fi
+    /// device.
+    pub fn set_wifi_enabled(&mut self, enabled: bool) -> Option<Task<Message>> {
+        if self.wifi_enabled()? == enabled {
+            return None;
+        }
+
+        let service = self.service.as_mut()?;
+        Some(
+            service
+                .command(NetworkCommand::SetWiFi(enabled))
+                .map(Message::Event),
+        )
+    }
+
+    /// The oldest password request a daemon waits for.
+    pub fn password_request(&self) -> Option<&PasswordRequest> {
+        self.service.as_ref()?.password_request()
+    }
+
+    pub fn is_password_pending(&self, id: PasswordRequestId) -> bool {
+        self.service
+            .as_ref()
+            .is_some_and(|service| service.is_password_pending(id))
+    }
+
+    pub fn reply_password(&mut self, id: PasswordRequestId, reply: PasswordReply) {
+        if let Some(service) = self.service.as_mut() {
+            service.reply_password(id, reply);
+        }
+    }
+
+    pub fn decline_passwords(&mut self) {
+        if let Some(service) = self.service.as_mut() {
+            service.decline_passwords();
+        }
     }
 
     /// Whether `ssid` can be joined without saving it.
@@ -169,49 +177,30 @@ impl NetworkSettings {
 
     pub fn update(&mut self, message: Message) -> Action {
         match message {
+            Message::Event(_) if self.config.backend == NetworkBackend::Disabled => Action::None,
             Message::Event(event) => match event {
                 ServiceEvent::Init(service) => {
                     self.service = Some(service);
                     self.share_in_flight = false;
-                    Action::None
+                    Action::PasswordRequestsChanged
                 }
-                ServiceEvent::Update(NetworkEvent::RequestPasswordForSSID(ssid)) => {
-                    Action::RequestPasswordForSSID(ssid)
+                ServiceEvent::Update(NetworkEvent::Data(None)) => {
+                    self.service = None;
+                    self.share_in_flight = false;
+                    Action::PasswordRequestsChanged
                 }
-                ServiceEvent::Update(data) => match data {
-                    NetworkEvent::Psk { ssid, outcome } => {
-                        self.share_in_flight = false;
-                        match self.connected_wifi_label() {
-                            Some(active) if active == ssid => {
-                                Action::OpenShareWifiDialog { ssid, outcome }
-                            }
-                            _ => {
-                                warn!(
-                                    "Discarding PSK for '{ssid}': no longer the active Wi-Fi connection"
-                                );
-                                Action::None
-                            }
-                        }
+                ServiceEvent::Update(event) => {
+                    let requests = matches!(event, NetworkEvent::PasswordRequests(_));
+                    if let Some(service) = self.service.as_mut() {
+                        service.update(event);
                     }
-                    other => {
-                        if let Some(service) = self.service.as_mut() {
-                            service.update(other);
-                        }
+                    if requests {
+                        Action::PasswordRequestsChanged
+                    } else {
                         Action::None
                     }
-                },
-                ServiceEvent::Error(()) => {
-                    self.share_in_flight = false;
-                    Action::None
                 }
-            },
-            Message::ToggleAirplaneMode => match self.service.as_mut() {
-                Some(service) => Action::CloseSubMenu(
-                    service
-                        .command(NetworkCommand::ToggleAirplaneMode)
-                        .map(Message::Event),
-                ),
-                _ => Action::None,
+                ServiceEvent::Error(()) => Action::None,
             },
             Message::ToggleWiFi => match self.service.as_mut() {
                 Some(service) => Action::CloseSubMenu(
@@ -297,7 +286,7 @@ impl NetworkSettings {
                         .find(|ap| ap.ssid == ssid)
                         .cloned();
                     if let Some(ap) = ap {
-                        let password = (!password.is_empty()).then_some(password);
+                        let password = (!password.is_empty()).then_some(Redacted::new(password));
                         Action::Command(
                             service
                                 .command(NetworkCommand::SelectAccessPoint {
@@ -345,38 +334,55 @@ impl NetworkSettings {
                 }
             }
             Message::ConfigReloaded(config) => {
+                let disabled = config.backend == NetworkBackend::Disabled;
                 self.config = config;
+                if disabled {
+                    self.service = None;
+                }
                 Action::None
             }
             Message::ShareActiveWifi => {
                 if self.share_in_flight {
                     return Action::None;
                 }
-                match (self.connected_wifi_label(), self.service.as_mut()) {
+                match (self.connected_wifi_label(), self.service.as_ref()) {
                     (Some(ssid), Some(service)) => {
                         self.share_in_flight = true;
-                        Action::Command(
-                            service
-                                .command(NetworkCommand::ReadPsk(ssid))
-                                .map(Message::Event),
-                        )
+                        Action::Command(service.read_psk(ssid.clone()).map(move |outcome| {
+                            Message::Psk {
+                                ssid: ssid.clone(),
+                                outcome,
+                            }
+                        }))
                     }
                     _ => Action::None,
+                }
+            }
+            Message::Psk { ssid, outcome } => {
+                self.share_in_flight = false;
+                match self.connected_wifi_label() {
+                    Some(active) if active == ssid => Action::OpenShareWifiDialog { ssid, outcome },
+                    _ => {
+                        warn!("Discarding PSK for '{ssid}': no longer the active Wi-Fi connection");
+                        Action::None
+                    }
                 }
             }
         }
     }
 
-    pub fn connection_indicator<'a>(&'a self) -> Option<Element<'a, Message>> {
+    /// In airplane mode only an active wired connection is shown.
+    pub fn connection_indicator<'a>(&'a self, airplane: bool) -> Option<Element<'a, Message>> {
         self.service.as_ref().and_then(|service| {
-            if service.airplane_mode || !service.wifi_present {
+            let active = service.active_connections.iter().find(|c| match c {
+                ActiveConnectionInfo::Wired { .. } => true,
+                ActiveConnectionInfo::WiFi { .. } => !airplane,
+                ActiveConnectionInfo::Vpn { .. } => false,
+            });
+
+            if !service.wifi_present || (airplane && active.is_none()) {
                 None
             } else {
-                let active = service.active_connections.iter().find(|c| {
-                    matches!(c, ActiveConnectionInfo::WiFi { .. })
-                        || matches!(c, ActiveConnectionInfo::Wired { .. })
-                });
-
                 Some(if let Some(a) = active {
                     let icon_type = a.get_icon();
                     let state =
@@ -387,15 +393,16 @@ impl NetworkSettings {
                     };
                     let strength_text = strength.map_or("100%".to_string(), |s| format!("{s}%"));
                     let label = match self.config.indicator_format {
-                        SettingsFormat::Name | SettingsFormat::IconAndName => a.name(),
+                        SettingsFormat::Name | SettingsFormat::IconAndName => a.name().to_string(),
                         _ => strength_text,
                     };
 
                     format_indicator(
                         self.config.indicator_format,
                         icon_type,
-                        text(label).into(),
+                        text(label),
                         state,
+                        super::Settings::indicator_size(),
                     )
                     .on_right_press(Message::OpenMore)
                     .into()
@@ -407,8 +414,9 @@ impl NetworkSettings {
                     format_indicator(
                         self.config.indicator_format,
                         StaticIcon::Wifi0,
-                        text(label).into(),
+                        text(label),
                         IndicatorState::Normal,
+                        super::Settings::indicator_size(),
                     )
                     .on_right_press(Message::OpenMore)
                     .into()
@@ -426,7 +434,7 @@ impl NetworkSettings {
                 .map(|a| {
                     let icon_type = a.get_icon();
 
-                    container(icon(icon_type))
+                    container(icon(icon_type).size(super::Settings::indicator_size()))
                         .style(|theme: &Theme| container::Style {
                             text_color: Some(theme.palette().warning),
                             ..Default::default()
@@ -444,20 +452,13 @@ impl NetworkSettings {
     ) -> Option<(Element<'a, Message>, Option<(bool, Element<'a, Message>)>)> {
         self.service.as_ref().and_then(|service| {
             if service.wifi_present {
-                let active_connection = service.active_connections.iter().find_map(|c| match c {
-                    ActiveConnectionInfo::WiFi {
-                        name,
-                        strength,
-                        frequency,
-                    } => Some((name, strength, *frequency, c.get_icon())),
-                    _ => None,
-                });
+                let active_wifi = service.active_wifi();
 
                 Some((
                     quick_setting_button(
-                        active_connection.map_or_else(|| StaticIcon::Wifi0, |(_, _, _, icon)| icon),
+                        active_wifi.map_or(StaticIcon::Wifi0, |wifi| wifi_icon(wifi.strength)),
                         t!("settings-network-wifi"),
-                        active_connection.map(|(name, _, _, _)| name.to_string()),
+                        active_wifi.map(|wifi| wifi.name.to_string()),
                         service.wifi_enabled,
                         Message::ToggleWiFi,
                         Some(Message::OpenMore),
@@ -466,20 +467,18 @@ impl NetworkSettings {
                             sub_menu,
                             Message::ToggleWifiMenu,
                         )),
-                        active_connection.and_then(|(_, _, freq, _)| {
-                            frequency_band(freq).map(|b| b.to_string())
-                        }),
+                        active_wifi
+                            .and_then(|wifi| wifi.band().map(|band| band.label().to_owned())),
                     ),
                     service.wifi_enabled.then_some((
                         sub_menu == Some(SubMenu::Wifi),
                         Self::wifi_menu(
                             service,
                             id,
-                            active_connection
-                                .map(|(name, strength, _, _)| (name.as_str(), *strength)),
+                            active_wifi.map(|wifi| wifi.name),
                             self.config.wifi_more_cmd.is_some(),
                             self.share_in_flight,
-                            service.is_network_manager(),
+                            service.can_read_psk(),
                         ),
                     )),
                 ))
@@ -496,98 +495,52 @@ impl NetworkSettings {
         sub_menu: Option<SubMenu>,
     ) -> Option<(Element<'a, Message>, Option<(bool, Element<'a, Message>)>)> {
         self.service.as_ref().and_then(|service| {
-            service
-                .known_connections
-                .iter()
-                .any(|c| matches!(c, KnownConnection::Vpn { .. }))
-                .then(|| {
-                    // Create HashMap for O(1) lookup of known VPNs
-                    let known_vpn_map: std::collections::HashMap<&str, &Vpn> = service
-                        .known_connections
-                        .iter()
-                        .filter_map(|c| match c {
-                            KnownConnection::Vpn(vpn) => Some((vpn.name.as_str(), vpn)),
-                            _ => None,
-                        })
-                        .collect();
+            service.vpns().next().is_some().then(|| {
+                let actives: Vec<&Vpn> = service.connected_vpns().collect();
 
-                    // Find active VPNs using O(1) lookup
-                    let actives: Vec<&Vpn> = service
-                        .active_connections
-                        .iter()
-                        .filter_map(|c| match c {
-                            ActiveConnectionInfo::Vpn { name, .. } => {
-                                known_vpn_map.get(name.as_str()).copied()
-                            }
-                            _ => None,
-                        })
-                        .collect();
+                let subtitle = if actives.len() > 1 {
+                    Some(t!("settings-network-vpns-connected", count = actives.len()))
+                } else {
+                    actives.first().map(|c| c.name.to_string())
+                };
 
-                    let subtitle = if actives.len() > 1 {
-                        Some(t!("settings-network-vpns-connected", count = actives.len()))
-                    } else {
-                        actives.first().map(|c| c.name.to_string())
-                    };
-
-                    (
-                        quick_setting_button(
-                            StaticIcon::Vpn,
-                            t!("settings-network-vpn"),
-                            subtitle,
-                            !actives.is_empty(),
-                            if !actives.is_empty()
-                                && let Some(first) = actives.first()
-                            {
-                                Message::ToggleVpn((*first).clone())
-                            } else {
-                                Message::ToggleVPNMenu
-                            },
-                            Some(Message::OpenMore),
-                            if !actives.is_empty() {
-                                Some((SubMenu::Vpn, sub_menu, Message::ToggleVPNMenu))
-                            } else {
-                                None
-                            },
-                            None,
-                        ),
-                        Some((
-                            sub_menu == Some(SubMenu::Vpn),
-                            Self::vpn_menu(service, id, self.config.vpn_more_cmd.is_some()),
-                        )),
-                    )
-                })
-        })
-    }
-
-    #[allow(clippy::type_complexity)]
-    pub fn airplane_mode_quick_setting_button<'a>(
-        &'a self,
-    ) -> Option<(Element<'a, Message>, Option<(bool, Element<'a, Message>)>)> {
-        if self.config.remove_airplane_btn {
-            None
-        } else {
-            self.service.as_ref().map(|service| {
                 (
                     quick_setting_button(
-                        Self::airplane_mode_icon(service.airplane_mode),
-                        t!("settings-network-airplane-mode"),
-                        None,
-                        service.airplane_mode,
-                        Message::ToggleAirplaneMode,
-                        Some(Message::OpenMore),
-                        None,
+                        StaticIcon::Vpn,
+                        t!("settings-network-vpn"),
+                        subtitle,
+                        !actives.is_empty(),
+                        if !actives.is_empty()
+                            && let Some(first) = actives.first()
+                        {
+                            Message::ToggleVpn((*first).clone())
+                        } else {
+                            Message::ToggleVPNMenu
+                        },
+                        self.config
+                            .vpn_more_cmd
+                            .as_ref()
+                            .map(|_| Message::VpnMore(id)),
+                        if !actives.is_empty() {
+                            Some((SubMenu::Vpn, sub_menu, Message::ToggleVPNMenu))
+                        } else {
+                            None
+                        },
                         None,
                     ),
-                    None,
+                    Some((
+                        sub_menu == Some(SubMenu::Vpn),
+                        Self::vpn_menu(service, id, self.config.vpn_more_cmd.is_some()),
+                    )),
                 )
             })
-        }
+        })
     }
 
     fn wifi_menu<'a>(
         service: &'a NetworkService,
         id: SurfaceId,
-        active_connection: Option<(&str, u8)>,
+        active_ssid: Option<&str>,
         show_more_button: bool,
         share_in_flight: bool,
         can_share_wifi: bool,
@@ -618,93 +571,89 @@ impl NetworkSettings {
             .width(Length::Fill)
             .align_y(Alignment::Center),
             divider(),
-            container(scrollable(
-                Column::with_children({
-                    let (active_networks, inactive_networks): (Vec<_>, Vec<_>) = service
-                        .wireless_access_points
-                        .iter()
-                        .partition(|ac| active_connection.is_some_and(|(ssid, _)| ssid == ac.ssid));
+            container(
+                scrollable(
+                    Column::with_children({
+                        let (active_networks, inactive_networks): (Vec<_>, Vec<_>) = service
+                            .wireless_access_points
+                            .iter()
+                            .partition(|ac| active_ssid == Some(ac.ssid.as_str()));
 
-                    active_networks
-                        .into_iter()
-                        .map(|ac| (ac, true))
-                        .chain(inactive_networks.into_iter().map(|ac| (ac, false)))
-                        .map(|(ac, is_active)| {
-                            let is_known = service.known_connections.iter().any(|c| {
-                                matches!(
-                                    c,
-                                    KnownConnection::AccessPoint(AccessPointData { ssid, .. }) if ssid == &ac.ssid
-                                )
-                            });
+                        active_networks
+                            .into_iter()
+                            .map(|ac| (ac, true))
+                            .chain(inactive_networks.into_iter().map(|ac| (ac, false)))
+                            .map(|(ac, is_active)| {
+                                let is_known = service.is_known_ssid(&ac.ssid);
 
-                            // Band label goes last so it stays right-aligned on every row.
-                            let mut trailing = row!().spacing(space.xxs).align_y(Alignment::Center);
+                                // Band label goes last so it stays right-aligned on every row.
+                                let mut trailing =
+                                    row!().spacing(space.xxs).align_y(Alignment::Center);
 
-                            if is_active && can_share_wifi {
-                                trailing = trailing.push(icon_button(StaticIcon::QrCode).on_press_maybe(
-                                    if share_in_flight {
-                                        None
+                                if is_active && can_share_wifi {
+                                    trailing = trailing.push(
+                                        icon_button(StaticIcon::QrCode).on_press_maybe(
+                                            if share_in_flight {
+                                                None
+                                            } else {
+                                                Some(Message::ShareActiveWifi)
+                                            },
+                                        ),
+                                    );
+                                }
+
+                                trailing = trailing.extend(ac.band().map(|band| {
+                                    text(band.label())
+                                        .size(font_size.xs)
+                                        .style(|theme: &Theme| text::Style {
+                                            color: Some(theme.palette().primary),
+                                        })
+                                        .into()
+                                }));
+
+                                let network_row = row!(
+                                    icon(if ac.public {
+                                        wifi_icon(ac.strength)
                                     } else {
-                                        Some(Message::ShareActiveWifi)
-                                    },
-                                ));
-                            }
-
-                            trailing = trailing.extend(frequency_band(ac.frequency).map(|band| {
-                                text(band)
-                                    .size(font_size.xs)
-                                    .style(|theme: &Theme| text::Style {
-                                        color: Some(theme.palette().primary),
+                                        wifi_lock_icon(ac.strength)
                                     })
-                                    .into()
-                            }));
+                                    .width(Length::Shrink),
+                                    text(ac.ssid.as_str()).width(Length::Fill),
+                                    trailing,
+                                )
+                                .align_y(Alignment::Center)
+                                .spacing(space.xs);
 
-                            let network_row = row!(
-                                icon(if ac.public {
-                                    ActiveConnectionInfo::get_wifi_icon(ac.strength)
+                                styled_button(Element::from(container(network_row).style(
+                                    move |theme: &Theme| container::Style {
+                                        text_color: if is_active {
+                                            Some(theme.palette().success)
+                                        } else {
+                                            None
+                                        },
+                                        ..Default::default()
+                                    },
+                                )))
+                                .on_press_maybe(if !is_active {
+                                    Some(if ac.public {
+                                        Message::ConfirmOpenNetwork(ac.ssid.to_string())
+                                    } else if is_known {
+                                        Message::SelectAccessPoint(ac.clone())
+                                    } else {
+                                        Message::RequestWiFiPassword(id, ac.ssid.to_string())
+                                    })
                                 } else {
-                                    ActiveConnectionInfo::get_wifi_lock_icon(ac.strength)
+                                    None
                                 })
-                                .width(Length::Shrink),
-                                text(ac.ssid.as_str()).width(Length::Fill),
-                                trailing,
-                            )
-                            .align_y(Alignment::Center)
-                            .spacing(space.xs);
-
-                            styled_button(
-                                Element::from(
-                                    container(network_row)
-                                        .style(move |theme: &Theme| {
-                                            container::Style {
-                                                text_color: if is_active {
-                                                    Some(theme.palette().success)
-                                                } else {
-                                                    None
-                                                },
-                                                ..Default::default()
-                                            }
-                                        }),
-                                ),
-                            )
-                            .on_press_maybe(if !is_active {
-                                Some(if ac.public {
-                                    Message::ConfirmOpenNetwork(ac.ssid.to_string())
-                                } else if is_known {
-                                    Message::SelectAccessPoint(ac.clone())
-                                } else {
-                                    Message::RequestWiFiPassword(id, ac.ssid.to_string())
-                                })
-                            } else {
-                                None
+                                .width(Length::Fill)
+                                .into()
                             })
-                            .width(Length::Fill)
-                            .into()
-                        })
-                        .collect::<Vec<Element<'a, Message>>>()
-                })
-                .spacing(space.xxs)
-            ).spacing(space.xs))
+                            .collect::<Vec<Element<'a, Message>>>()
+                    })
+                    .spacing(space.xxs)
+                )
+                .spacing(space.xs)
+            )
             .max_height(200),
         )
         .spacing(space.xs);
@@ -730,33 +679,16 @@ impl NetworkSettings {
         show_more_button: bool,
     ) -> Element<'a, Message> {
         let space = use_theme(|t| t.space);
-        // Create HashSet of active VPN names for O(1) lookup
-        let active_vpn_names: std::collections::HashSet<&str> = service
-            .active_connections
-            .iter()
-            .filter_map(|c| match c {
-                ActiveConnectionInfo::Vpn { name, .. } => Some(name.as_str()),
-                _ => None,
-            })
-            .collect();
 
         // Collect and sort the VPNs
-        let mut vpns: Vec<_> = service
-            .known_connections
-            .iter()
-            .filter_map(|c| match c {
-                KnownConnection::Vpn(vpn) => Some(vpn),
-                _ => None,
-            })
-            .collect();
+        let mut vpns: Vec<_> = service.vpns().collect();
 
         vpns.sort_by(|a, b| a.name.cmp(&b.name));
 
         let vpn_list = Column::with_children(
             vpns.into_iter()
                 .map(|vpn| {
-                    // O(1) lookup instead of O(n) .any() call
-                    let is_active = active_vpn_names.contains(vpn.name.as_str());
+                    let is_active = service.active_vpn(vpn).is_some();
 
                     row!(
                         text(vpn.name.to_string()).width(Length::Fill),
@@ -790,33 +722,29 @@ impl NetworkSettings {
         }
     }
 
-    pub fn subscription(&self) -> Subscription<Message> {
-        NetworkService::subscribe().map(Message::Event)
-    }
-
-    pub fn airplane_mode_icon(active: bool) -> StaticIcon {
-        if active {
-            StaticIcon::AirplaneOn
+    /// `password_requests` when the settings menu can show them. Without
+    /// `wifi_password_agent` they are left to other agents.
+    pub fn subscription(&self, password_requests: bool) -> Subscription<Message> {
+        if self.config.backend == NetworkBackend::Disabled {
+            Subscription::none()
         } else {
-            StaticIcon::AirplaneOff
+            NetworkService::subscription(password_requests && self.config.password_agent)
+                .map(Message::Event)
         }
     }
 
     pub fn connected_wifi_label(&self) -> Option<String> {
-        self.service.as_ref().and_then(|service| {
-            service.active_connections.iter().find_map(|c| match c {
-                ActiveConnectionInfo::WiFi { name, .. } => Some(name.clone()),
-                _ => None,
-            })
-        })
+        self.service
+            .as_ref()
+            .and_then(|service| service.active_wifi().map(|wifi| wifi.name.to_owned()))
     }
 
     pub fn connected_wifi_band(&self) -> Option<&'static str> {
         self.service.as_ref().and_then(|service| {
-            service.active_connections.iter().find_map(|c| match c {
-                ActiveConnectionInfo::WiFi { frequency, .. } => frequency_band(*frequency),
-                _ => None,
-            })
+            service
+                .active_wifi()
+                .and_then(|wifi| wifi.band())
+                .map(Band::label)
         })
     }
 

@@ -17,7 +17,7 @@ pub trait Icon {
     fn to_text_mono<'a>(self) -> Text<'a>;
 }
 
-#[derive(Debug, Copy, Clone, Default)]
+#[derive(Debug, Copy, Clone, Default, PartialEq, Eq)]
 pub enum StaticIcon {
     #[default]
     None,
@@ -34,7 +34,6 @@ pub enum StaticIcon {
     Speaker2,
     Speaker3,
     SpeakerOverdrive,
-    Headphones0,
     Headphones1,
     Headset,
     Mic0,
@@ -108,6 +107,9 @@ pub enum StaticIcon {
     LeftChevron,
     RightChevron,
     Keyboard,
+    CapsLock,
+    NumLock,
+    ScrollLock,
     Mouse,
     Gamepad,
     KeyboardBatteryFull,
@@ -167,7 +169,6 @@ impl StaticIcon {
             StaticIcon::Speaker2 => "\u{f0580}",
             StaticIcon::Speaker3 => "\u{f057e}",
             StaticIcon::SpeakerOverdrive => "\u{f075d}",
-            StaticIcon::Headphones0 => "\u{f07ce}",
             StaticIcon::Headphones1 => "\u{f02cb}",
             StaticIcon::Headset => "\u{f02ce}",
             StaticIcon::Mic0 => "\u{f036d}",
@@ -241,6 +242,9 @@ impl StaticIcon {
             StaticIcon::LeftChevron => "\u{f0141}",
             StaticIcon::RightChevron => "\u{f0142}",
             StaticIcon::Keyboard => "\u{f030c}",
+            StaticIcon::CapsLock => "\u{f0a9b}",
+            StaticIcon::NumLock => "\u{f03a6}",
+            StaticIcon::ScrollLock => "\u{f0792}",
             StaticIcon::Mouse => "\u{f037d}",
             StaticIcon::Gamepad => "\u{f05ba}",
             StaticIcon::KeyboardBatteryFull => "\u{c0000}",
@@ -375,18 +379,11 @@ impl IconKind {
 
 impl Icon for IconKind {
     fn to_text<'a>(self) -> Text<'a> {
-        // Call the inherent method via explicit disambiguation
-        match self {
-            IconKind::Static(s) => s.to_text(),
-            IconKind::Dynamic(s) => DynamicIcon(s).to_text(),
-        }
+        IconKind::to_text(&self)
     }
 
     fn to_text_mono<'a>(self) -> Text<'a> {
-        match self {
-            IconKind::Static(s) => s.to_text_mono(),
-            IconKind::Dynamic(s) => DynamicIcon(s).to_text_mono(),
-        }
+        IconKind::to_text_mono(&self)
     }
 }
 

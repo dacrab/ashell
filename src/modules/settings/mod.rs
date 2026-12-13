@@ -14,7 +14,7 @@ use crate::{
         password_dialog, position_button, quick_setting_button, share_wifi_dialog,
         sub_menu_wrapper,
     },
-    config::{Position, SettingsCustomButton, SettingsIndicator, SettingsModuleConfig},
+    config::{ModuleName, Position, SettingsCustomButton, SettingsIndicator, SettingsModuleConfig},
     modules::settings::{
         audio::{AudioSettings, AudioSettingsConfig},
         bluetooth::{BluetoothSettings, BluetoothSettingsConfig},
@@ -22,10 +22,15 @@ use crate::{
         network::{NetworkSettings, NetworkSettingsConfig},
         power::{PowerSettings, PowerSettingsConfig},
     },
-    services::idle_inhibitor::IdleInhibitorManager,
-    t,
+    services::{
+        ReadOnlyService, Service, ServiceEvent,
+        airplane::{self, AirplaneCommand, AirplaneService},
+        idle_inhibitor::{self, IdleInhibitor},
+        network::{PasswordReply, PasswordRequestId, Redacted},
+    },
     theme::{transparent_button_style, use_theme},
 };
+use ashell_i18n::t;
 use iced::{
     Element, Length, Subscription, SurfaceId, Task, Theme,
     widget::{Column, Row, Space, container, image, row, space},
@@ -47,7 +52,9 @@ pub struct Settings {
     brightness: BrightnessSettings,
     network: NetworkSettings,
     bluetooth: BluetoothSettings,
-    idle_inhibitor: Option<IdleInhibitorManager>,
+    airplane: Option<AirplaneService>,
+    remove_airplane_btn: bool,
+    idle_inhibitor: Option<IdleInhibitor>,
     remove_dnd_btn: bool,
     sub_menu: Option<SubMenu>,
     network_dialog: Option<NetworkDialogState>,
@@ -63,6 +70,8 @@ enum NetworkDialogState {
     Password {
         ssid: String,
         password: String,
+        /// The request of NetworkManager or iwd it answers, if any.
+        request: Option<PasswordRequestId>,
     },
     OpenNetworkWarning {
         ssid: String,
@@ -86,12 +95,15 @@ pub enum Message {
     Bluetooth(bluetooth::Message),
     Audio(audio::Message),
     Brightness(brightness::Message),
+    Airplane(ServiceEvent<AirplaneService>),
+    ToggleAirplaneMode,
     ToggleInhibitIdle,
     ToggleDnd,
     Lock(SurfaceId),
     Power(power::Message),
     ToggleSubMenu(SubMenu),
     PasswordDialog(password_dialog::Message),
+    FocusPasswordInput,
     ShareDialog(share_wifi_dialog::Message),
     CustomButton(String),
     CustomButtonsStatus(Vec<(String, Option<bool>)>),
@@ -111,11 +123,22 @@ pub enum Action {
     Command(Task<Message>),
     CloseMenu(SurfaceId),
     RequestKeyboardWithCommand(SurfaceId, Task<Message>),
-    ReleaseKeyboard(SurfaceId),
-    ReleaseKeyboardWithCommand(SurfaceId, Task<Message>),
+    /// Run `sync_password_request`.
+    SyncPasswordRequest,
+    /// The password dialog closed, with its task.
+    PasswordDialogClosed(Task<Message>),
     OpenTooltipMenu(SurfaceId, MenuType, ButtonUIRef),
     CloseTooltipMenu(SurfaceId, MenuType),
     ToggleDnd,
+}
+
+/// What `Settings::sync_password_request` did to the dialog.
+pub enum PasswordDialog {
+    /// It shows a password request now.
+    Shown,
+    /// The request it showed is no longer pending, and nothing took its place.
+    Closed,
+    Unchanged,
 }
 
 #[derive(Debug, PartialEq, Eq, Hash, Clone, Copy)]
@@ -138,11 +161,7 @@ impl Settings {
         &self.brightness
     }
 
-    pub fn network(&self) -> &NetworkSettings {
-        &self.network
-    }
-
-    pub fn idle_inhibitor(&self) -> &Option<IdleInhibitorManager> {
+    pub fn idle_inhibitor(&self) -> &Option<IdleInhibitor> {
         &self.idle_inhibitor
     }
 
@@ -158,6 +177,11 @@ impl Settings {
         Action::None
     }
 
+    pub fn set_mute(&mut self, muted: bool) -> Action {
+        self.audio.set_sink_mute(muted);
+        Action::None
+    }
+
     pub fn microphone_adjust(&mut self, up: bool) -> Action {
         match self.audio.microphone_adjust(up) {
             audio::Action::Task(task) => Action::Command(task.map(Message::Audio)),
@@ -170,6 +194,11 @@ impl Settings {
         Action::None
     }
 
+    pub fn set_microphone_mute(&mut self, muted: bool) -> Action {
+        self.audio.set_source_mute(muted);
+        Action::None
+    }
+
     pub fn brightness_adjust(&mut self, up: bool) -> Action {
         match self.brightness.brightness_adjust(up) {
             brightness::Action::Command(task) => Action::Command(task.map(Message::Brightness)),
@@ -177,18 +206,117 @@ impl Settings {
         }
     }
 
-    pub fn toggle_airplane(&mut self) -> Action {
-        match self.network.update(network::Message::ToggleAirplaneMode) {
-            network::Action::CloseSubMenu(task) | network::Action::Command(task) => {
-                Action::Command(task.map(Message::Network))
-            }
-            _ => Action::None,
+    /// The airplane mode service, when it can change the rfkill switches.
+    fn rfkill_airplane(&self) -> Option<&AirplaneService> {
+        self.airplane
+            .as_ref()
+            .filter(|service| service.can_change())
+    }
+
+    /// Without write access to `/dev/rfkill`, airplane mode turns the radios
+    /// off through their own services instead, as their toggles do: Wi-Fi in
+    /// NetworkManager or iwd, Bluetooth in BlueZ. Whether they are all off,
+    /// `None` without any radio.
+    fn radios_off(&self) -> Option<bool> {
+        let radios = [self.network.wifi_enabled(), self.bluetooth.powered()];
+        radios
+            .iter()
+            .any(Option::is_some)
+            .then(|| !radios.contains(&Some(true)))
+    }
+
+    pub fn is_airplane_mode(&self) -> bool {
+        self.airplane
+            .as_ref()
+            .is_some_and(|service| service.is_on())
+            || (self.rfkill_airplane().is_none() && self.radios_off() == Some(true))
+    }
+
+    /// Whether airplane mode can be turned on or off from here.
+    fn can_change_airplane(&self) -> bool {
+        self.rfkill_airplane().is_some() || self.radios_off().is_some()
+    }
+
+    /// Whether `command` turns airplane mode on through the radios' own
+    /// services, `None` without any radio.
+    fn radios_target(&self, command: AirplaneCommand) -> Option<bool> {
+        self.radios_off()?;
+        Some(match command {
+            AirplaneCommand::Set(enable) => enable,
+            AirplaneCommand::Toggle => !self.is_airplane_mode(),
+        })
+    }
+
+    /// Whether airplane mode is on after `command`, `None` when it can't
+    /// change anything. A hardware block keeps it on.
+    pub fn airplane_after(&self, command: AirplaneCommand) -> Option<bool> {
+        if let Some(service) = self.rfkill_airplane() {
+            return service.after(command);
         }
+
+        let hardware_blocked = self
+            .airplane
+            .as_ref()
+            .is_some_and(|service| service.hardware_blocked);
+        self.radios_target(command)
+            .map(|enable| enable || hardware_blocked)
+    }
+
+    pub fn toggle_airplane(&mut self) -> Action {
+        self.airplane_command(AirplaneCommand::Toggle)
+    }
+
+    pub fn set_airplane(&mut self, enabled: bool) -> Action {
+        self.airplane_command(AirplaneCommand::Set(enabled))
+    }
+
+    /// Resolved against the state the OSD reads, so a quick repeat does what
+    /// it shows.
+    fn airplane_command(&mut self, command: AirplaneCommand) -> Action {
+        if let Some(service) = self
+            .airplane
+            .as_mut()
+            .filter(|service| service.can_change())
+        {
+            return match service.target(command) {
+                Some(enable) => Action::Command(
+                    service
+                        .command(AirplaneCommand::Set(enable))
+                        .map(Message::Airplane),
+                ),
+                None => Action::None,
+            };
+        }
+
+        let Some(enable) = self.radios_target(command) else {
+            return Action::None;
+        };
+        let wifi = self
+            .network
+            .set_wifi_enabled(!enable)
+            .map(|task| task.map(Message::Network));
+        let bluetooth = self
+            .bluetooth
+            .set_powered(!enable)
+            .map(|task| task.map(Message::Bluetooth));
+
+        Action::Command(Task::batch(wifi.into_iter().chain(bluetooth)))
     }
 
     pub fn toggle_idle_inhibitor(&mut self) -> Action {
-        if let Some(idle_inhibitor) = &mut self.idle_inhibitor {
-            idle_inhibitor.toggle();
+        if let Some(idle_inhibitor) = &mut self.idle_inhibitor
+            && let Err(err) = idle_inhibitor.toggle()
+        {
+            warn!("Failed to toggle idle inhibitor: {err}");
+        }
+        Action::None
+    }
+
+    pub fn set_idle_inhibitor(&mut self, enabled: bool) -> Action {
+        if let Some(idle_inhibitor) = &mut self.idle_inhibitor
+            && let Err(err) = idle_inhibitor.set(enabled)
+        {
+            warn!("Failed to set idle inhibitor: {err}");
         }
         Action::None
     }
@@ -224,17 +352,20 @@ impl Settings {
             network: NetworkSettings::new(NetworkSettingsConfig::new(
                 config.wifi_more_cmd,
                 config.vpn_more_cmd,
-                config.remove_airplane_btn,
                 config.network_indicator_format,
+                config.network_backend,
+                config.wifi_password_agent,
             )),
             bluetooth: BluetoothSettings::new(BluetoothSettingsConfig::new(
                 config.bluetooth_more_cmd,
                 config.bluetooth_indicator_format,
             )),
+            airplane: None,
+            remove_airplane_btn: config.remove_airplane_btn,
             idle_inhibitor: if config.remove_idle_btn {
                 None
             } else {
-                IdleInhibitorManager::new()
+                idle_inhibitor::connect()
             },
             remove_dnd_btn: config.remove_dnd_btn,
             sub_menu: None,
@@ -251,6 +382,81 @@ impl Settings {
     /// so this is just a state flip.
     fn close_submenu(&mut self) {
         self.sub_menu = None;
+    }
+
+    fn close_network_submenu(&mut self) {
+        if matches!(self.sub_menu, Some(SubMenu::Wifi | SubMenu::Vpn)) {
+            self.close_submenu();
+        }
+    }
+
+    /// Closes the dialog of a password request no longer pending, and shows the
+    /// oldest pending one when no other dialog is open. Without a settings menu
+    /// open, a dialog left from the last one doesn't count.
+    pub fn sync_password_request(&mut self, menu_open: bool) -> PasswordDialog {
+        let request_closed = matches!(
+            &self.network_dialog,
+            Some(NetworkDialogState::Password { request: Some(id), .. })
+                if !self.network.is_password_pending(*id)
+        );
+        let left_over =
+            !menu_open && self.network_dialog.is_some() && !self.shows_password_request();
+        if request_closed || left_over {
+            self.network_dialog = None;
+            self.network_dialog_show_password = false;
+        }
+
+        if self.network_dialog.is_none()
+            && let Some(request) = self.network.password_request()
+        {
+            self.network_dialog = Some(NetworkDialogState::Password {
+                ssid: request.ssid.clone(),
+                password: String::new(),
+                request: Some(request.id),
+            });
+            self.network_dialog_show_password = false;
+            PasswordDialog::Shown
+        } else if request_closed {
+            PasswordDialog::Closed
+        } else {
+            PasswordDialog::Unchanged
+        }
+    }
+
+    /// Leaves the pending password requests to other agents: nothing can show
+    /// them.
+    pub fn decline_password_requests(&mut self) {
+        self.network.decline_passwords();
+        if self.shows_password_request() {
+            self.network_dialog = None;
+        }
+    }
+
+    /// Whether the dialog shown answers a password request.
+    pub fn shows_password_request(&self) -> bool {
+        self.shown_password_request().is_some()
+    }
+
+    /// The password request the dialog shown answers.
+    pub fn shown_password_request(&self) -> Option<PasswordRequestId> {
+        match self.network_dialog {
+            Some(NetworkDialogState::Password {
+                request: Some(id), ..
+            }) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// Closes the dialog of the password request shown, and ends the request
+    /// with `reply`: without one it shows again on the next sync.
+    pub fn close_password_request(&mut self, reply: Option<PasswordReply>) {
+        if let Some(id) = self.shown_password_request() {
+            if let Some(reply) = reply {
+                self.network.reply_password(id, reply);
+            }
+            self.network_dialog = None;
+            self.network_dialog_show_password = false;
+        }
     }
 
     fn toggle_submenu_to(&mut self, target: SubMenu) {
@@ -295,22 +501,16 @@ impl Settings {
             },
             Message::Network(msg) => match self.network.update(msg) {
                 network::Action::None => Action::None,
-                network::Action::RequestPasswordForSSID(ssid) => {
-                    self.network_dialog = Some(NetworkDialogState::Password {
-                        ssid,
-                        password: String::new(),
-                    });
-                    self.network_dialog_show_password = false;
-                    Action::Command(focus_password_input())
-                }
                 network::Action::RequestPassword(id, ssid) => {
                     self.network_dialog = Some(NetworkDialogState::Password {
                         ssid,
                         password: String::new(),
+                        request: None,
                     });
                     self.network_dialog_show_password = false;
                     Action::RequestKeyboardWithCommand(id, focus_password_input())
                 }
+                network::Action::PasswordRequestsChanged => Action::SyncPasswordRequest,
                 network::Action::ConfirmOpenNetwork(ssid) => {
                     self.network_dialog = Some(NetworkDialogState::OpenNetworkWarning {
                         ssid,
@@ -342,9 +542,7 @@ impl Settings {
                     Action::None
                 }
                 network::Action::CloseSubMenu(task) => {
-                    if self.sub_menu == Some(SubMenu::Wifi) || self.sub_menu == Some(SubMenu::Vpn) {
-                        self.close_submenu();
-                    }
+                    self.close_network_submenu();
                     Action::Command(task.map(Message::Network))
                 }
                 network::Action::CloseMenu(id) => Action::CloseMenu(id),
@@ -381,12 +579,23 @@ impl Settings {
                     Action::None
                 }
             }
-            Message::ToggleInhibitIdle => {
-                if let Some(idle_inhibitor) = &mut self.idle_inhibitor {
-                    idle_inhibitor.toggle();
+            Message::Airplane(event) => {
+                match event {
+                    ServiceEvent::Init(service) => self.airplane = Some(service),
+                    ServiceEvent::Update(data) => {
+                        if let Some(service) = self.airplane.as_mut() {
+                            service.update(data);
+                        }
+                    }
+                    ServiceEvent::Error(_) => {}
                 }
                 Action::None
             }
+            Message::ToggleAirplaneMode => {
+                self.close_network_submenu();
+                self.toggle_airplane()
+            }
+            Message::ToggleInhibitIdle => self.toggle_idle_inhibitor(),
             Message::ToggleDnd => Action::ToggleDnd,
             Message::Lock(id) => {
                 if let Some(lock_cmd) = &self.lock_cmd {
@@ -420,11 +629,24 @@ impl Settings {
 
                     Action::None
                 }
-                password_dialog::Message::DialogConfirmed(id) => {
+                password_dialog::Message::DialogConfirmed => {
                     let message = match self.network_dialog.take() {
-                        Some(NetworkDialogState::Password { ssid, password }) => {
-                            Some(network::Message::PasswordDialogConfirmed(ssid, password))
+                        Some(NetworkDialogState::Password {
+                            password,
+                            request: Some(request),
+                            ..
+                        }) => {
+                            self.network.reply_password(
+                                request,
+                                PasswordReply::Password(Redacted::new(password)),
+                            );
+                            None
                         }
+                        Some(NetworkDialogState::Password {
+                            ssid,
+                            password,
+                            request: None,
+                        }) => Some(network::Message::PasswordDialogConfirmed(ssid, password)),
                         Some(NetworkDialogState::OpenNetworkWarning { ssid, connect_once }) => {
                             let connect_once = connect_once && self.network.can_connect_once(&ssid);
                             Some(network::Message::OpenNetworkDialogConfirmed(
@@ -439,26 +661,31 @@ impl Settings {
                         None => None,
                     };
 
-                    let action = match message.map(|message| self.network.update(message)) {
-                        Some(network::Action::Command(task)) => {
-                            Action::ReleaseKeyboardWithCommand(id, task.map(Message::Network))
-                        }
-                        _ => Action::ReleaseKeyboard(id),
+                    let task = match message.map(|message| self.network.update(message)) {
+                        Some(network::Action::Command(task)) => task.map(Message::Network),
+                        _ => Task::none(),
                     };
                     self.network_dialog_show_password = false;
-                    action
+                    Action::PasswordDialogClosed(task)
                 }
-                password_dialog::Message::DialogCancelled(id) => {
-                    self.network_dialog = None;
+                password_dialog::Message::DialogCancelled => {
+                    if let Some(NetworkDialogState::Password {
+                        request: Some(request),
+                        ..
+                    }) = self.network_dialog.take()
+                    {
+                        self.network.reply_password(request, PasswordReply::Cancel);
+                    }
                     self.network_dialog_show_password = false;
 
-                    Action::ReleaseKeyboard(id)
+                    Action::PasswordDialogClosed(Task::none())
                 }
             },
+            Message::FocusPasswordInput => Action::Command(focus_password_input()),
             Message::ShareDialog(msg) => match msg {
                 share_wifi_dialog::Message::Close => {
                     self.network_dialog = None;
-                    Action::None
+                    Action::SyncPasswordRequest
                 }
             },
             Message::CustomButton(name) => {
@@ -480,6 +707,7 @@ impl Settings {
             Message::MenuOpened => {
                 self.network_dialog = None;
                 self.network_dialog_show_password = false;
+                self.sync_password_request(true);
 
                 self.sub_menu = if self.power.config.peripheral_expanded_by_default {
                     Some(SubMenu::BatteryMenu)
@@ -575,8 +803,9 @@ impl Settings {
                     NetworkSettingsConfig::new(
                         config.wifi_more_cmd,
                         config.vpn_more_cmd,
-                        config.remove_airplane_btn,
                         config.network_indicator_format,
+                        config.network_backend,
+                        config.wifi_password_agent,
                     ),
                 ));
                 self.bluetooth.update(bluetooth::Message::ConfigReloaded(
@@ -591,8 +820,9 @@ impl Settings {
                 if config.remove_idle_btn {
                     self.idle_inhibitor = None;
                 } else if self.idle_inhibitor.is_none() {
-                    self.idle_inhibitor = IdleInhibitorManager::new();
+                    self.idle_inhibitor = idle_inhibitor::connect();
                 }
+                self.remove_airplane_btn = config.remove_airplane_btn;
                 self.remove_dnd_btn = config.remove_dnd_btn;
                 self.indicators = config.indicators;
                 self.custom_buttons = config.custom_buttons;
@@ -629,8 +859,7 @@ impl Settings {
         let space = use_theme(|t| t.space);
         container(if let Some(dialog) = &self.network_dialog {
             match dialog {
-                NetworkDialogState::Password { ssid, password } => password_dialog::view(
-                    id,
+                NetworkDialogState::Password { ssid, password, .. } => password_dialog::view(
                     ssid,
                     password,
                     self.network_dialog_show_password,
@@ -641,7 +870,6 @@ impl Settings {
                 .map(Message::PasswordDialog),
                 NetworkDialogState::OpenNetworkWarning { ssid, connect_once } => {
                     password_dialog::view(
-                        id,
                         ssid,
                         "",
                         self.network_dialog_show_password,
@@ -717,13 +945,27 @@ impl Settings {
                                 submenu.map(|(expanded, e)| (expanded, e.map(Message::Network))),
                             )
                         }),
-                    self.network
-                        .airplane_mode_quick_setting_button()
-                        .map(|(button, _)| (button.map(Message::Network), None)),
+                    (!self.remove_airplane_btn && self.can_change_airplane())
+                        .then(|| self.is_airplane_mode())
+                        .map(|on| {
+                            (
+                                quick_setting_button(
+                                    airplane::icon(on),
+                                    t!("settings-network-airplane-mode"),
+                                    None,
+                                    on,
+                                    Message::ToggleAirplaneMode,
+                                    Some(Message::Network(network::Message::OpenMore)),
+                                    None,
+                                    None,
+                                ),
+                                None,
+                            )
+                        }),
                     self.idle_inhibitor.as_ref().map(|idle_inhibitor| {
                         (
                             quick_setting_button(
-                                StaticIcon::idle_inhibitor(idle_inhibitor.is_inhibited()),
+                                idle_inhibitor::icon(idle_inhibitor.is_inhibited()),
                                 t!("settings-idle-inhibitor"),
                                 None,
                                 idle_inhibitor.is_inhibited(),
@@ -860,8 +1102,13 @@ impl Settings {
         .into()
     }
 
+    /// Size of the icons and texts of the bar indicators.
+    pub fn indicator_size() -> f32 {
+        use_theme(|t| t.module_font_size(&ModuleName::Settings, t.font_size.md))
+    }
+
     pub fn view<'a>(&'a self, id: SurfaceId) -> Element<'a, Message> {
-        let space = use_theme(|t| t.space);
+        let spacing = use_theme(|t| t.module_spacing(&ModuleName::Settings, t.space.xs));
         let mut row = Row::with_capacity(self.indicators.len());
 
         for indicator in &self.indicators {
@@ -871,7 +1118,7 @@ impl Settings {
                     .as_ref()
                     .filter(|i| i.is_inhibited())
                     .map(|_| {
-                        container(icon(StaticIcon::idle_inhibitor(true)))
+                        container(icon(idle_inhibitor::icon(true)).size(Self::indicator_size()))
                             .style(|theme: &Theme| container::Style {
                                 text_color: Some(theme.palette().danger),
                                 ..Default::default()
@@ -887,7 +1134,7 @@ impl Settings {
                 }
                 SettingsIndicator::Network => self
                     .network
-                    .connection_indicator()
+                    .connection_indicator(self.is_airplane_mode())
                     .map(|e| e.map(Message::Network)),
                 SettingsIndicator::Vpn => self
                     .network
@@ -975,16 +1222,18 @@ impl Settings {
             }
         }
 
-        row.spacing(space.xs).into()
+        row.spacing(spacing).into()
     }
 
-    pub fn subscription(&self) -> Subscription<Message> {
+    /// `in_bar` when the module is in the bar, so its menu can open.
+    pub fn subscription(&self, in_bar: bool) -> Subscription<Message> {
         Subscription::batch([
             self.power.subscription().map(Message::Power),
             self.audio.subscription().map(Message::Audio),
             self.brightness.subscription().map(Message::Brightness),
-            self.network.subscription().map(Message::Network),
+            self.network.subscription(in_bar).map(Message::Network),
             self.bluetooth.subscription().map(Message::Bluetooth),
+            AirplaneService::subscribe().map(Message::Airplane),
         ])
     }
 

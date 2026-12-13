@@ -1,5 +1,5 @@
 use crate::{
-    config::{WindowTitleConfig, WindowTitleMode},
+    config::{ModuleName, WindowTitleConfig, WindowTitleMode},
     services::{ReadOnlyService, ServiceEvent, compositor::CompositorService},
     theme::use_theme,
     utils::truncate_text,
@@ -11,7 +11,7 @@ use iced::{
 
 #[derive(Debug, Clone)]
 pub enum Message {
-    ServiceEvent(Box<ServiceEvent<CompositorService>>),
+    ServiceEvent(ServiceEvent<CompositorService>),
     ConfigReloaded(WindowTitleConfig),
 }
 
@@ -32,7 +32,7 @@ impl WindowTitle {
 
     pub fn update(&mut self, message: Message) {
         match message {
-            Message::ServiceEvent(event) => match *event {
+            Message::ServiceEvent(event) => match event {
                 ServiceEvent::Init(service) => {
                     self.service = Some(service);
                     self.recalculate_value();
@@ -94,7 +94,7 @@ impl WindowTitle {
         use_theme(|theme| {
             container(
                 text(title)
-                    .size(theme.font_size.sm)
+                    .size(theme.module_font_size(&ModuleName::WindowTitle, theme.font_size.sm))
                     .wrapping(text::Wrapping::None),
             )
             .clip(true)
@@ -103,6 +103,6 @@ impl WindowTitle {
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        CompositorService::subscribe().map(|event| Message::ServiceEvent(Box::new(event)))
+        CompositorService::subscribe().map(Message::ServiceEvent)
     }
 }

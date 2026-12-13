@@ -17,7 +17,7 @@ Complete reference for all configuration options in `~/.config/ashell/config.tom
 | `osd.show_volume_percentage` | bool | `false` | Show the percentage in the volume/microphone OSD |
 | `osd.show_brightness_percentage` | bool | `false` | Show the percentage in the brightness OSD |
 | `animations.enabled` | bool | `false` | Master toggle for UI animations (bar widths, menu open/close, toast slides, etc.) |
-| `logging.level` | String | `"warn"` | Log level ([env_logger syntax](https://docs.rs/env_logger)) |
+| `logging.level` | String | `"warn"` | Log level ([flexi_logger spec](https://docs.rs/flexi_logger/latest/flexi_logger/struct.LogSpecification.html)) |
 | `logging.target` | `"file"` \| `"stdout"` \| `"stderr"` | `"file"` | Where logs are written |
 | `logging.directory` | Option\<PathBuf\> | `$XDG_RUNTIME_DIR` (fallback `$TMPDIR/ashell-<uid>`) | Log directory, only used when `logging.target = "file"`. Supports `~` and `$VAR` |
 
@@ -30,7 +30,7 @@ center = ["Tempo"]
 right = [["SystemInfo", "Settings"], "Tray"]
 ```
 
-Module names: `"Workspaces"`, `"WindowTitle"`, `"SystemInfo"`, `"KeyboardLayout"`, `"KeyboardSubmap"`, `"Tray"`, `"Notifications"`, `"Tempo"`, `"Privacy"`, `"Settings"`, `"MediaPlayer"`, `"Updates"`. Any other string is the `name` of a custom module.
+Module names: `"Workspaces"`, `"WindowTitle"`, `"Minimap"`, `"SystemInfo"`, `"KeyboardLayout"`, `"KeyboardSubmap"`, `"KeyboardLocks"`, `"Tray"`, `"Notifications"`, `"Tempo"`, `"Privacy"`, `"Settings"`, `"MediaPlayer"`, `"Updates"`. Any other string is the `name` of a custom module.
 
 ## Appearance
 
@@ -136,6 +136,15 @@ truncate_title_after_length = 150
 labels = { "English (US)" = "EN", "Italian" = "IT" }
 ```
 
+## Keyboard Locks Module
+
+```toml
+[keyboard_locks]
+caps_lock = "ActiveOnly"            # "ActiveOnly", "AlwaysVisible" or "Hidden"
+num_lock = "ActiveOnly"
+scroll_lock = "ActiveOnly"
+```
+
 ## System Info Module
 
 ```toml
@@ -201,7 +210,8 @@ toast_position = "TopRight"            # "TopLeft", "TopRight", "TopCenter", "Bo
 toast_timeout = 5000                   # Milliseconds
 toast_limit = 5
 toast_max_height = 150
-history_limit = 200                    # Notifications kept in the menu, 1..=1000
+history_limit = 200                    # Notifications kept in the menu, 1..=1000, at least toast_limit
+toast_timeout_bar = false              # Shrinking countdown bar on toasts
 blocklist = ["^Spotify$"]              # Regexes matched against the app name
 ```
 
@@ -239,6 +249,8 @@ battery_health = true                  # battery health and charge cycles
 audio_indicator_format = "Icon"
 microphone_indicator_format = "Icon"
 network_indicator_format = "Icon"
+network_backend = "auto"               # "auto" (default) or "disabled"
+wifi_password_agent = true             # false leaves Wi-Fi password requests to other agents
 bluetooth_indicator_format = "Icon"
 brightness_indicator_format = "Icon"
 
@@ -282,7 +294,7 @@ tooltip = "Toggle VPN"                 # Optional
 
 ```toml
 [media_player]
-indicator_format = "IconAndText"     # "Text", "IconAndText", or "Icon"
+indicator_format = "IconAndText"     # "Text", "IconAndText", "Icon", "CoverAndText", or "Cover"
 indicator_fields = ["Artist", "Title"]
 max_text_length = 100
 indicator_visualizer = "Background"  # "Background", "Before", or "After"; omit to disable

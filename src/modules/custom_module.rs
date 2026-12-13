@@ -1,13 +1,13 @@
 use crate::{
     components::icons::{DynamicIcon, StaticIcon, icon},
     components::{ButtonUIRef, position_button},
-    config::CustomModuleDef,
+    config::{CustomModuleDef, ModuleName},
     theme::{transparent_button_style, use_theme},
     utils::launcher::execute_command,
 };
 use iced::widget::canvas;
 use iced::{
-    Element, Length, Subscription, SurfaceId, Theme,
+    Alignment, Element, Length, Subscription, SurfaceId, Theme,
     stream::channel,
     widget::{Space, Stack, column, row, text},
 };
@@ -114,6 +114,32 @@ impl Custom {
         self.config.r#type
     }
 
+    /// Whether the module has anything to render. A module without content is
+    /// left out of the bar entirely instead of showing an empty island.
+    pub fn is_visible(&self) -> bool {
+        let has_text = self
+            .data
+            .text
+            .as_deref()
+            .is_some_and(|text| !text.is_empty());
+        match self.config.r#type {
+            crate::config::CustomModuleType::Text => has_text,
+            crate::config::CustomModuleType::Button => {
+                has_text
+                    || self
+                        .config
+                        .icon
+                        .as_deref()
+                        .is_some_and(|icon| !icon.is_empty())
+                    || self
+                        .config
+                        .icons
+                        .as_ref()
+                        .is_some_and(|icons| icons.keys().any(|re| re.is_match(&self.data.alt)))
+            }
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn data(&self) -> &CustomListenData {
         &self.data
@@ -153,8 +179,10 @@ impl Custom {
             }
             Message::Update(data) => {
                 let had_tooltip = self.tooltip().is_some();
+                let was_visible = self.is_visible();
                 self.data = data;
-                if had_tooltip && self.tooltip().is_none() {
+                if (had_tooltip && self.tooltip().is_none()) || (was_visible && !self.is_visible())
+                {
                     Action::CloseAllTooltipMenus
                 } else {
                     Action::None
@@ -170,7 +198,14 @@ impl Custom {
     }
 
     pub fn view(&'_ self, id: SurfaceId) -> Element<'_, Message> {
-        let space = use_theme(|theme| theme.space);
+        let name = ModuleName::Custom(self.config.name.clone());
+        let (space, spacing, font_size) = use_theme(|theme| {
+            (
+                theme.space,
+                theme.module_spacing(&name, theme.space.xs),
+                theme.module_font_size(&name, theme.font_size.md),
+            )
+        });
         let content = match self.config.r#type {
             crate::config::CustomModuleType::Text => self
                 .data
@@ -178,7 +213,7 @@ impl Custom {
                 .as_ref()
                 .and_then(|text_content| {
                     if !text_content.is_empty() {
-                        Some(text(text_content.clone()).into())
+                        Some(text(text_content.clone()).size(font_size).into())
                     } else {
                         None
                     }
@@ -200,7 +235,7 @@ impl Custom {
                 }
 
                 // Wrap the icon in a container to apply padding
-                let padded_icon_container = container(icon_element).padding([0, 1]);
+                let padded_icon_container = container(icon_element.size(font_size)).padding([0, 1]);
 
                 let show_alert = self
                     .config
@@ -230,14 +265,17 @@ impl Custom {
 
                 let maybe_text_element = self.data.text.as_ref().and_then(|text_content| {
                     if !text_content.is_empty() {
-                        Some(text(text_content.clone()))
+                        Some(text(text_content.clone()).size(font_size))
                     } else {
                         None
                     }
                 });
 
                 if let Some(text_element) = maybe_text_element {
-                    row![icon_with_alert, text_element].spacing(space.xs).into()
+                    row![icon_with_alert, text_element]
+                        .spacing(spacing)
+                        .align_y(Alignment::Center)
+                        .into()
                 } else {
                     icon_with_alert
                 }
@@ -376,5 +414,88 @@ mod tests {
             Action::CloseAllTooltipMenus
         ));
         assert!(matches!(custom.update(listen_data(None)), Action::None));
+    }
+
+    /// A module that becomes hidden loses its hover button, so the unhover that
+    /// closes an open tooltip never arrives: the update itself must close it.
+    #[test]
+    fn update_closes_tooltip_when_module_hides() {
+        let mut custom = probe();
+        assert!(matches!(
+            custom.update(Message::Update(CustomListenData {
+                alt: String::new(),
+                text: Some("recording".to_owned()),
+                tooltip: Some("line".to_owned()),
+            })),
+            Action::None
+        ));
+        assert!(matches!(
+            custom.update(Message::Update(CustomListenData {
+                alt: String::new(),
+                text: Some(String::new()),
+                tooltip: Some("line".to_owned()),
+            })),
+            Action::CloseAllTooltipMenus
+        ));
+    }
+
+    fn text_module() -> Custom {
+        let config = toml::from_str("name = \"probe\"\ntype = \"Text\"")
+            .expect("test config should deserialize");
+        Custom::new(config)
+    }
+
+    fn button_module(extra: &str) -> Custom {
+        let config = toml::from_str(&format!("name = \"probe\"\ntype = \"Button\"\n{extra}"))
+            .expect("test config should deserialize");
+        Custom::new(config)
+    }
+
+    fn update_data(custom: &mut Custom, text: Option<&str>, alt: &str) {
+        custom.update(Message::Update(CustomListenData {
+            alt: alt.to_owned(),
+            text: text.map(str::to_owned),
+            tooltip: None,
+        }));
+    }
+
+    /// A text module with an absent or empty text has nothing to render and is
+    /// hidden from the bar.
+    #[test]
+    fn text_module_hides_without_text() {
+        let mut custom = text_module();
+        assert!(!custom.is_visible());
+        update_data(&mut custom, Some(""), "");
+        assert!(!custom.is_visible());
+        update_data(&mut custom, Some("recording"), "");
+        assert!(custom.is_visible());
+        update_data(&mut custom, None, "");
+        assert!(!custom.is_visible());
+    }
+
+    /// A button with only an icon is always visible: the icon is its content.
+    #[test]
+    fn button_module_visible_with_icon_only() {
+        let custom = button_module("icon = \"󰐕\"");
+        assert!(custom.is_visible());
+    }
+
+    /// An empty icon is no icon: without text there is nothing to render.
+    #[test]
+    fn button_module_hides_with_empty_icon_and_no_text() {
+        let custom = button_module("icon = \"\"");
+        assert!(!custom.is_visible());
+    }
+
+    /// A button without icon or text is hidden, but the icons map can still
+    /// produce an icon when `alt` matches.
+    #[test]
+    fn button_module_visibility_follows_icons_map_match() {
+        let mut custom = button_module("icons.'dnd.*' = \"󰂛\"");
+        assert!(!custom.is_visible());
+        update_data(&mut custom, None, "dnd");
+        assert!(custom.is_visible());
+        update_data(&mut custom, None, "other");
+        assert!(!custom.is_visible());
     }
 }

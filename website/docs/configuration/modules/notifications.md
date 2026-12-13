@@ -61,6 +61,44 @@ Click the notification indicator to open the notifications menu. The menu displa
 - **Clicking a notification**: Invokes its default action (if provided by the app), closes it and the menu
 - **Action buttons**: Any other actions the app provides (for example `notify-send -A "Reply"`) appear as buttons below the notification, on toasts and in the menu. Clicking one invokes that action and closes the notification. This applies to grouped notifications too
 
+## IPC commands
+
+See [IPC messaging](../index.md#ipc-messaging) for command syntax.
+
+- `notifications-clear` closes all retained notifications, or just the specified ID.
+- `notifications-invoke` runs an action and closes the notification without
+  focusing the app. Pass the action's `key` from `notifications-list`, not its
+  `label`. The key defaults to `default`. Without `--id`, it picks the newest
+  notification offering that key.
+- `notifications-list` requires the Notifications module to be enabled. It lists
+  retained notifications newest first, or prints `[]` if none remain.
+
+Clear and invoke print `ok` on acceptance, not completion. If nothing matches,
+they have no effect.
+
+Example `notifications-list` output:
+
+```json
+[
+  {
+    "id": 42,
+    "app_name": "Example",
+    "summary": "Download complete",
+    "body": "Your file is ready.",
+    "urgency": "normal",
+    "actions": [{"key": "show-folder", "label": "Show in Folder"}]
+  }
+]
+```
+
+Urgency is `low`, `normal`, or `critical`.
+
+To run "Show in Folder" on notification 42, use its key:
+
+```bash
+ashell msg notifications-invoke --id 42 show-folder
+```
+
 ## Configuration
 
 ### format
@@ -141,10 +179,21 @@ Maximum height (in pixels) of each individual toast card. Cards with less conten
 
 Maximum number of notifications kept in the menu. When a new notification arrives and the history is full, the oldest one is removed and closed, so the app that sent it sees it as expired.
 
-Values outside `1..=1000` are clamped. Notifications still shown as a toast are never removed, so the history can hold more entries than the limit while toasts are on screen.
+Values outside `1..=1000` are clamped, and a value below `toast_limit` is raised to it, so a toast never leaves before its time. Critical notifications are never removed: they stay until dismissed, so the history can hold more entries than the limit while they are there.
 
 **Type:** `integer`
 **Default:** `200`
+
+### toast_timeout_bar
+
+Show a thin bar under each toast that shrinks over the toast's remaining lifetime, so you can see how long it has left before it auto-dismisses. The bar is drawn in the theme's accent color.
+
+It appears on toasts only, never in the notification menu, and only on toasts that actually expire: a critical notification, or one sent with `expire_timeout = 0`, is persistent and has nothing to count down. It pauses along with the timeout while the pointer is over the toasts.
+
+The bar always animates while it shrinks. It does not follow the `[animations] enabled` setting, which defaults to `false`. To animate, the toasts are redrawn every frame while a bar is shrinking, which costs a few percent of one CPU core for as long as a toast is on screen. This is why the bar is off by default.
+
+**Type:** `boolean`
+**Default:** `false`
 
 ### blocklist
 
@@ -169,5 +218,6 @@ toast_timeout = 4000
 toast_limit = 5
 toast_max_height = 150
 history_limit = 200
+toast_timeout_bar = false
 blocklist = ["blueman", "^org\\.gnome\\."]
 ```

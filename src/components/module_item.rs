@@ -1,17 +1,23 @@
-use crate::{components::position_button, theme::use_theme};
-use iced::{Alignment, Element, Length, widget::container};
+use crate::{
+    components::position_button,
+    theme::{IslandStyle, use_theme},
+};
+use iced::{
+    Alignment, Element, Length,
+    widget::{Space, column, container},
+};
 
 use super::ButtonUIRef;
 
 /// A handler for one mouse button: a plain message, or one built from the
 /// button's on-screen position (needed to place a menu popup under it).
-pub enum Handler<'a, Msg> {
+pub enum PressHandler<'a, Msg> {
     Message(Msg),
     WithPosition(Box<dyn Fn(ButtonUIRef) -> Msg + 'a>),
 }
 
-/// Which mouse button a [`Handler`] is bound to.
-pub enum Button {
+/// Which mouse button a [`PressHandler`] is bound to.
+pub enum MouseButton {
     Press,
     RightPress,
     MiddlePress,
@@ -23,16 +29,21 @@ pub enum Button {
 /// When no handler at all is set, renders as a plain container.
 pub struct ModuleItem<'a, Msg> {
     content: Element<'a, Msg>,
-    on_press: Option<Handler<'a, Msg>>,
-    on_right_press: Option<Handler<'a, Msg>>,
-    on_middle_press: Option<Handler<'a, Msg>>,
+    island_style: IslandStyle,
+    on_press: Option<PressHandler<'a, Msg>>,
+    on_right_press: Option<PressHandler<'a, Msg>>,
+    on_middle_press: Option<PressHandler<'a, Msg>>,
     on_scroll_up: Option<Msg>,
     on_scroll_down: Option<Msg>,
 }
 
-pub fn module_item<'a, Msg: 'static + Clone>(content: Element<'a, Msg>) -> ModuleItem<'a, Msg> {
+pub fn module_item<'a, Msg: 'static + Clone>(
+    content: Element<'a, Msg>,
+    island_style: IslandStyle,
+) -> ModuleItem<'a, Msg> {
     ModuleItem {
         content,
+        island_style,
         on_press: None,
         on_right_press: None,
         on_middle_press: None,
@@ -42,11 +53,15 @@ pub fn module_item<'a, Msg: 'static + Clone>(content: Element<'a, Msg>) -> Modul
 }
 
 impl<'a, Msg: 'static + Clone> ModuleItem<'a, Msg> {
-    pub fn set_handler(mut self, button: Button, handler: Option<Handler<'a, Msg>>) -> Self {
+    pub fn set_handler(
+        mut self,
+        button: MouseButton,
+        handler: Option<PressHandler<'a, Msg>>,
+    ) -> Self {
         match button {
-            Button::Press => self.on_press = handler,
-            Button::RightPress => self.on_right_press = handler,
-            Button::MiddlePress => self.on_middle_press = handler,
+            MouseButton::Press => self.on_press = handler,
+            MouseButton::RightPress => self.on_right_press = handler,
+            MouseButton::MiddlePress => self.on_middle_press = handler,
         }
         self
     }
@@ -64,8 +79,17 @@ impl<'a, Msg: 'static + Clone> ModuleItem<'a, Msg> {
 
 impl<'a, Msg: 'static + Clone> From<ModuleItem<'a, Msg>> for Element<'a, Msg> {
     fn from(item: ModuleItem<'a, Msg>) -> Self {
-        let (space, module_button_style) =
-            use_theme(|theme| (theme.space, theme.module_button_style()));
+        let (space, module_button_style, bar_height) = use_theme(|theme| {
+            (
+                theme.space,
+                theme.module_button_style(item.island_style),
+                theme.bar_layout.content_height as f32,
+            )
+        });
+        // As wide as it is tall at least, so the island of a narrow module
+        // stays round when a taller module grows the bar.
+        let padding = item.island_style.padding;
+        let min_width = bar_height - padding.y();
 
         // A module can bind only, say, right-click or scroll, so the button has
         // to be built whenever any handler is set, not just on left press.
@@ -76,34 +100,35 @@ impl<'a, Msg: 'static + Clone> From<ModuleItem<'a, Msg>> for Element<'a, Msg> {
             || item.on_scroll_down.is_some();
 
         if has_action {
-            let mut button = position_button(
+            let mut button = position_button(at_least(
                 container(item.content)
                     .padding([0.0, 1.0])
                     .align_y(Alignment::Center)
                     .height(Length::Fill)
                     .clip(true),
-            )
+                min_width - 2.0 * (space.xs - 1.0),
+            ))
             .padding([0.0, space.xs - 1.0])
             .height(Length::Fill)
             .style(module_button_style);
 
             match item.on_press {
-                Some(Handler::Message(msg)) => button = button.on_press(msg),
-                Some(Handler::WithPosition(handler)) => {
+                Some(PressHandler::Message(msg)) => button = button.on_press(msg),
+                Some(PressHandler::WithPosition(handler)) => {
                     button = button.on_press_with_position(handler);
                 }
                 None => {}
             }
             match item.on_right_press {
-                Some(Handler::Message(msg)) => button = button.on_right_press(msg),
-                Some(Handler::WithPosition(handler)) => {
+                Some(PressHandler::Message(msg)) => button = button.on_right_press(msg),
+                Some(PressHandler::WithPosition(handler)) => {
                     button = button.on_right_press_with_position(handler);
                 }
                 None => {}
             }
             match item.on_middle_press {
-                Some(Handler::Message(msg)) => button = button.on_middle_press(msg),
-                Some(Handler::WithPosition(handler)) => {
+                Some(PressHandler::Message(msg)) => button = button.on_middle_press(msg),
+                Some(PressHandler::WithPosition(handler)) => {
                     button = button.on_middle_press_with_position(handler);
                 }
                 None => {}
@@ -117,12 +142,22 @@ impl<'a, Msg: 'static + Clone> From<ModuleItem<'a, Msg>> for Element<'a, Msg> {
 
             button.into()
         } else {
-            container(item.content)
-                .padding([0.0, space.xs])
-                .height(Length::Fill)
-                .align_y(Alignment::Center)
-                .clip(true)
-                .into()
+            at_least(
+                container(item.content)
+                    .padding([0.0, space.xs])
+                    .height(Length::Fill)
+                    .align_y(Alignment::Center)
+                    .clip(true),
+                min_width,
+            )
         }
     }
+}
+
+/// Widens `content` to `width` when it is narrower, keeping it centered.
+fn at_least<'a, Msg: 'a>(content: impl Into<Element<'a, Msg>>, width: f32) -> Element<'a, Msg> {
+    column![Space::new().width(width.max(0.0)), content.into()]
+        .align_x(Alignment::Center)
+        .height(Length::Fill)
+        .into()
 }

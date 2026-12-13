@@ -1,19 +1,19 @@
 use crate::{
     components::MenuSize,
-    components::divider,
     components::icons::{StaticIcon, icon},
+    components::{scrollable, sub_menu_wrapper},
     config::{
-        CpuFormat, DiskFormat, MemoryFormat, SystemInfoIndicator, SystemInfoModuleConfig,
-        TemperatureSensor, TemperatureSensorType,
+        CpuFormat, DiskFormat, MemoryFormat, ModuleName, SystemInfoIndicator,
+        SystemInfoModuleConfig, TemperatureSensor, TemperatureSensorType,
     },
-    t,
     theme::{lerp_color, use_theme},
     utils,
 };
+use ashell_i18n::t;
 use iced::{
     Alignment, Element, Length, Subscription, Theme,
     futures::channel::mpsc,
-    widget::{Column, Row, column, container, row, text},
+    widget::{Column, Row, container, row, text},
 };
 use iced_anim::{AnimationBuilder, transition::Easing};
 use itertools::Itertools;
@@ -114,7 +114,7 @@ fn find_sensor(components: &Components, matches: &[SensorMatch]) -> Option<Strin
     None
 }
 
-static CPU_MATCHES: [SensorMatch<'static>; 2] = [
+static CPU_MATCHES: [SensorMatch<'static>; 3] = [
     SensorMatch::Exact(&[
         "coretemp Package id 0",
         "coretemp Core 0",
@@ -123,12 +123,18 @@ static CPU_MATCHES: [SensorMatch<'static>; 2] = [
         "k10temp Tctl",
     ]),
     SensorMatch::StartsWith(&["k10temp", "applesmc"]),
+    // Qualcomm (Snapdragon) and other ARM SoCs expose per-core sensors named
+    // `cpu_<cluster>_<core>_<n>_thermal` (and `cpu_thermal` on some boards).
+    SensorMatch::StartsWith(&["cpu_"]),
 ];
 
-static GPU_MATCHES: [SensorMatch<'static>; 3] = [
+static GPU_MATCHES: [SensorMatch<'static>; 4] = [
     SensorMatch::StartsWith(&["xe"]),
     SensorMatch::Exact(&["amdgpu edge", "nouveau temp1"]),
     SensorMatch::Contains(&["nvidia"]),
+    // Qualcomm (Snapdragon) Adreno GPUs expose `gpu_<n>_<m>_thermal` plus a
+    // `gpuss_<n>_thermal` subsystem sensor.
+    SensorMatch::StartsWith(&["gpu_", "gpuss"]),
 ];
 
 static ACPI_MATCHES: [SensorMatch<'static>; 1] =
@@ -184,12 +190,19 @@ fn get_system_info(
     components: &mut Components,
     (networks, last_check): (&mut Networks, Option<Instant>),
     sensor: &TemperatureSensor,
-    cached_sensor_label: &mut Option<String>,
+    (cached_sensor_label, last_reading): (&mut Option<String>, &mut Option<i32>),
 ) -> SystemInfoData {
     system.refresh_memory();
     system.refresh_cpu_all();
 
-    components.refresh(true);
+    // Only the sensor in use: reading every hwmon sensor takes tens of ms.
+    match cached_sensor_label.as_deref() {
+        Some(label) => components
+            .iter_mut()
+            .filter(|c| c.label() == label)
+            .for_each(|c| c.refresh()),
+        None => components.refresh(true),
+    }
     networks.refresh(true);
 
     let cpus = system.cpus();
@@ -239,26 +252,34 @@ fn get_system_info(
             *cached_sensor_label = get_temperature_sensor_label(sensor, components);
         }
 
-        let mut reading = cached_sensor_label.as_ref().and_then(|label| {
+        let read = |components: &Components, label: &str| {
             components
                 .iter()
                 .find(|c| c.label() == label)
                 .and_then(|c| c.temperature().map(|t| t.round() as i32))
-        });
+        };
+        let mut reading = cached_sensor_label
+            .as_deref()
+            .and_then(|label| read(components, label));
 
-        if reading.is_none() {
-            if let Some(label) = (*cached_sensor_label).take() {
-                warn!("Cached sensor '{label}' invalid; re-detecting");
+        if reading.is_none()
+            && let Some(label) = cached_sensor_label.clone()
+        {
+            // A sensor that refuses a read (amdgpu while the dGPU is suspended)
+            // is still listed after a full refresh: it keeps its last value.
+            components.refresh(true);
+            if components.iter().any(|c| c.label() == label) {
+                reading = read(components, &label).or(*last_reading);
+            } else {
+                warn!("Cached sensor '{}' invalid; re-detecting", label);
+                *cached_sensor_label = get_temperature_sensor_label(sensor, components);
+                reading = cached_sensor_label
+                    .as_deref()
+                    .and_then(|label| read(components, label));
             }
-            *cached_sensor_label = get_temperature_sensor_label(sensor, components);
-            reading = cached_sensor_label.as_ref().and_then(|label| {
-                components
-                    .iter()
-                    .find(|c| c.label() == label)
-                    .and_then(|c| c.temperature().map(|t| t.round() as i32))
-            });
         }
 
+        *last_reading = reading;
         reading
     };
 
@@ -399,6 +420,7 @@ fn stats_sampler((interval, sensor): &(u64, TemperatureSensor)) -> mpsc::Receive
         let mut components = Components::new_with_refreshed_list();
         let mut networks = Networks::new_with_refreshed_list();
         let mut cached_sensor_label = None;
+        let mut last_reading = None;
         let mut last_check = None;
         let mut logged_sensor = false;
 
@@ -408,7 +430,7 @@ fn stats_sampler((interval, sensor): &(u64, TemperatureSensor)) -> mpsc::Receive
                 &mut components,
                 (&mut networks, last_check),
                 &sensor,
-                &mut cached_sensor_label,
+                (&mut cached_sensor_label, &mut last_reading),
             );
             last_check = data.network.as_ref().map(|n| n.last_check);
 
@@ -482,9 +504,9 @@ impl SystemInfo {
         label: String,
         value: String,
     ) -> Element<'a, Message> {
-        let (font_size, space) = use_theme(|t| (t.font_size, t.space));
+        let space = use_theme(|t| t.space);
         row!(
-            container(icon(info_icon).size(font_size.xl)).center_x(Length::Fixed(space.xl)),
+            container(icon(info_icon)).center_x(Length::Fixed(space.lg)),
             text(label).width(Length::Fill),
             text(value)
         )
@@ -504,10 +526,21 @@ impl SystemInfo {
         } else {
             format!("{display}{unit}")
         };
-        let (spacing, animations_enabled) = use_theme(|t| (t.space.xxs, t.animations_enabled));
+        let (spacing, font_size, animations_enabled) = use_theme(|t| {
+            (
+                t.space.xxs,
+                t.module_font_size(&ModuleName::SystemInfo, t.font_size.md),
+                t.animations_enabled,
+            )
+        });
+        let content = move |label: String| {
+            row!(icon(info_icon).size(font_size), text(label).size(font_size))
+                .spacing(spacing)
+                .align_y(Alignment::Center)
+        };
 
         let Some((value, warn_threshold, alert_threshold)) = threshold else {
-            return container(row!(icon(info_icon), text(label)).spacing(spacing)).into();
+            return container(content(label)).into();
         };
 
         // 0.0 = normal, 1.0 = warning, 2.0 = danger. Animating through the
@@ -523,7 +556,7 @@ impl SystemInfo {
 
         if animations_enabled {
             AnimationBuilder::new(target, move |t| {
-                container(row!(icon(info_icon), text(label.clone())).spacing(spacing))
+                container(content(label.clone()))
                     .style(move |theme: &Theme| container::Style {
                         text_color: Some(severity_color(theme, t)),
                         ..Default::default()
@@ -533,7 +566,7 @@ impl SystemInfo {
             .animation(Easing::EASE.quick())
             .into()
         } else {
-            container(row!(icon(info_icon), text(label)).spacing(spacing))
+            container(content(label))
                 .style(move |theme: &Theme| container::Style {
                     text_color: Some(severity_color(theme, target)),
                     ..Default::default()
@@ -545,107 +578,113 @@ impl SystemInfo {
     pub fn menu_view(&'_ self) -> Element<'_, Message> {
         let (font_size, space) = use_theme(|t| (t.font_size, t.space));
         let data = self.data.as_ref();
-        container(
-            column!(
-                text(t!("system-info-heading")).size(font_size.lg),
-                divider(),
-                Column::with_capacity(6)
-                    .push(data.map(|data| Self::info_element(
-                        StaticIcon::Cpu,
-                        t!("system-info-cpu-usage"),
-                        match self.config.cpu.format {
-                            CpuFormat::Percentage => format!("{}%", data.cpu_usage.percentage),
-                            CpuFormat::Frequency => format!("{} GHz", data.cpu_usage.frequency),
-                        }
-                    )))
-                    .push(data.map(|data| Self::info_element(
-                        StaticIcon::Mem,
-                        t!("system-info-memory-usage"),
-                        match self.config.memory.format {
-                            MemoryFormat::Percentage =>
-                                format!("{}%", data.memory_usage.percentage),
-                            MemoryFormat::Fraction => format!("{} GiB", data.memory_usage.fraction),
-                            MemoryFormat::Amount => format!("{:.1} GiB", data.memory_usage.amount),
-                        }
-                    )))
-                    .push(data.map(|data| Self::info_element(
-                        StaticIcon::Mem,
-                        t!("system-info-swap-memory-usage"),
-                        match self.config.memory.format {
-                            MemoryFormat::Percentage =>
-                                format!("{}%", data.memory_swap_usage.percentage),
-                            MemoryFormat::Fraction =>
-                                format!("{} GiB", data.memory_swap_usage.fraction),
-                            MemoryFormat::Amount =>
-                                format!("{:.1} GiB", data.memory_swap_usage.amount),
-                        }
-                    )))
-                    .push(data.and_then(|data| data.temperature.celsius).map(|cel| {
-                        Self::info_element(StaticIcon::Temp, t!("system-info-temperature"), {
-                            let units = self.config.temperature.resolved_units();
-                            format!("{}{}", units.convert_celsius(cel), units.symbol())
-                        })
-                    }))
-                    .push(
-                        Column::with_children(
-                            self.disks
-                                .iter()
-                                .map(|(mount_point, usage)| {
-                                    Self::info_element(
-                                        StaticIcon::Drive,
-                                        t!("system-info-disk-usage", mount = mount_point.as_str()),
-                                        match self.config.disk.format {
-                                            DiskFormat::Percentage => {
-                                                format!("{}%", usage.percentage)
-                                            }
-                                            DiskFormat::Fraction => {
-                                                format!("{} GB", usage.fraction)
-                                            }
-                                        },
-                                    )
-                                })
-                                .collect::<Vec<Element<_>>>(),
-                        )
-                        .spacing(space.xxs),
-                    )
-                    .push(data.and_then(|data| data.network.as_ref()).map(|network| {
-                        Column::with_children(vec![
-                            Self::info_element(
-                                StaticIcon::IpAddress,
-                                t!("system-info-ip-address"),
-                                network.ip.to_string(),
-                            ),
-                            Self::info_element(
-                                StaticIcon::DownloadSpeed,
-                                t!("system-info-download-speed"),
-                                if network.download_speed > 1000 {
-                                    format!("{} MB/s", network.download_speed / 1000)
-                                } else {
-                                    format!("{} KB/s", network.download_speed)
-                                },
-                            ),
-                            Self::info_element(
-                                StaticIcon::UploadSpeed,
-                                t!("system-info-upload-speed"),
-                                if network.upload_speed > 1000 {
-                                    format!("{} MB/s", network.upload_speed / 1000)
-                                } else {
-                                    format!("{} KB/s", network.upload_speed)
-                                },
-                            ),
-                        ])
-                    }))
-                    .spacing(space.xxs)
-                    .padding([0.0, space.xs])
-            )
-            .spacing(space.xs),
-        )
-        .width(MenuSize::Medium)
-        .into()
+        let rows =
+            |rows: Vec<Element<'static, Message>>| Column::with_children(rows).spacing(space.sm);
+        let card = |content: Option<Element<'static, Message>>| content.map(sub_menu_wrapper);
+
+        let mut resources = Vec::with_capacity(4);
+        if let Some(data) = data {
+            resources.push(Self::info_element(
+                StaticIcon::Cpu,
+                t!("system-info-cpu-usage"),
+                match self.config.cpu.format {
+                    CpuFormat::Percentage => format!("{}%", data.cpu_usage.percentage),
+                    CpuFormat::Frequency => format!("{} GHz", data.cpu_usage.frequency),
+                },
+            ));
+            resources.push(Self::info_element(
+                StaticIcon::Mem,
+                t!("system-info-memory-usage"),
+                match self.config.memory.format {
+                    MemoryFormat::Percentage => format!("{}%", data.memory_usage.percentage),
+                    MemoryFormat::Fraction => format!("{} GiB", data.memory_usage.fraction),
+                    MemoryFormat::Amount => format!("{:.1} GiB", data.memory_usage.amount),
+                },
+            ));
+            resources.push(Self::info_element(
+                StaticIcon::Mem,
+                t!("system-info-swap-memory-usage"),
+                match self.config.memory.format {
+                    MemoryFormat::Percentage => format!("{}%", data.memory_swap_usage.percentage),
+                    MemoryFormat::Fraction => format!("{} GiB", data.memory_swap_usage.fraction),
+                    MemoryFormat::Amount => format!("{:.1} GiB", data.memory_swap_usage.amount),
+                },
+            ));
+            if let Some(cel) = data.temperature.celsius {
+                let units = self.config.temperature.resolved_units();
+                resources.push(Self::info_element(
+                    StaticIcon::Temp,
+                    t!("system-info-temperature"),
+                    format!("{}{}", units.convert_celsius(cel), units.symbol()),
+                ));
+            }
+        }
+
+        let disks = self
+            .disks
+            .iter()
+            .map(|(mount_point, usage)| {
+                Self::info_element(
+                    StaticIcon::Drive,
+                    t!("system-info-disk-usage", mount = mount_point.as_str()),
+                    match self.config.disk.format {
+                        DiskFormat::Percentage => format!("{}%", usage.percentage),
+                        DiskFormat::Fraction => format!("{} GB", usage.fraction),
+                    },
+                )
+            })
+            .collect::<Vec<_>>();
+        // Bind mounts can add dozens of disks, so the card scrolls past a few.
+        let disks = (!disks.is_empty()).then(|| {
+            container(scrollable(rows(disks)).spacing(space.xs))
+                .max_height(300)
+                .into()
+        });
+
+        let speed = |speed: u32| {
+            if speed > 1000 {
+                format!("{} MB/s", speed / 1000)
+            } else {
+                format!("{speed} KB/s")
+            }
+        };
+        let network = data
+            .and_then(|data| data.network.as_ref())
+            .map(|network| {
+                vec![
+                    Self::info_element(
+                        StaticIcon::IpAddress,
+                        t!("system-info-ip-address"),
+                        network.ip.to_string(),
+                    ),
+                    Self::info_element(
+                        StaticIcon::DownloadSpeed,
+                        t!("system-info-download-speed"),
+                        speed(network.download_speed),
+                    ),
+                    Self::info_element(
+                        StaticIcon::UploadSpeed,
+                        t!("system-info-upload-speed"),
+                        speed(network.upload_speed),
+                    ),
+                ]
+            })
+            .map(|network| rows(network).into());
+
+        Column::new()
+            .push(text(t!("system-info-heading")).size(font_size.xl))
+            .push(card(
+                (!resources.is_empty()).then(|| rows(resources).into()),
+            ))
+            .push(card(disks))
+            .push(card(network))
+            .spacing(space.md)
+            .width(MenuSize::Medium)
+            .into()
     }
 
     pub fn view(&'_ self) -> Element<'_, Message> {
-        let space = use_theme(|t| t.space);
+        let spacing = use_theme(|t| t.module_spacing(&ModuleName::SystemInfo, t.space.xxs));
         let data = self.data.as_ref();
         let indicators = self.config.indicators.iter().filter_map(|i| match i {
             SystemInfoIndicator::Cpu => data.map(|data| {
@@ -797,7 +836,7 @@ impl SystemInfo {
 
         Row::with_children(indicators)
             .align_y(Alignment::Center)
-            .spacing(space.xxs)
+            .spacing(spacing)
             .into()
     }
 

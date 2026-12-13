@@ -29,6 +29,18 @@ forecast, and a seven-day outlook.
 | `weather_indicator` | `enum`   | `IconAndTemperature` | Determines what information about the weather is shown in the bar, valid options are `None`, `Icon`, and `IconAndTemperature`.                                                                                                                   |
 | `wind_speed_unit`   | `string` | *unset*              | Override wind speed unit for both display and API requests. Options: `"Kmh"`, `"Mph"`, `"Ms"`. When omitted, derives from locale (Metric → `Kmh`, Imperial → `Mph`). Temperature unit is not affected.                                           |
 
+The weather times in the menu follow the clock's 12/24-hour format. When the active clock format renders a 12-hour time
+in your locale, the hourly forecast shows `9 PM` and the update time `9:15 PM`. Otherwise both use `%H:%M`. Locale
+formats like `%r`, `%X` and `%c` count as 12-hour only where the locale renders them that way. The AM/PM marker goes
+before the hour when the clock format puts it there, as `%r` does in `ja_JP`, `ko_KR` and `zh_CN`, and the hourly forecast
+adds the hour word those locales use, like `오전 10시`.
+
+The dates in the menu follow the clock's day and month order. When the clock puts the month first, the forecast shows
+`Wed, Oct 28` and the calendar header `October 27, 2026`. A clock without a date uses the order of your locale's `%x`,
+and a date that starts with the year keeps the day first. Locales that write the date with words after the numbers,
+like `ja_JP`, `ko_KR` and `zh_CN`, use their own order, so the header reads `2026年10月27日`. The day and month keep
+the clock's padding, so `%-d` drops the leading zero.
+
 ### City-based weather
 
 ```toml
@@ -102,6 +114,9 @@ IANA timezone names and fixed offset strings.
 - Fixed offsets (e.g., `"+00:00"`, `"-05:00"`) are used for numeric offset display with `%z`, `%:z`, etc.
 - Scroll up/down to cycle forward/backward through the configured timezones
 
+The list of timezones under the calendar follows the clock's date order and 12/24-hour format the same way the weather
+times do, so a month-first 12-hour clock lists `+05:30: Oct 27 6:54 PM`.
+
 #### Example: Multiple Timezones
 
 ```toml
@@ -160,6 +175,8 @@ is a parse error that makes ashell fall back to the *entire* default config.
 
 - Tempo fetches location data either from `ip-api.com` (for `Current`), from Open-Meteo's geocoding endpoint (for
   `City`), or uses reverse geocoding from Nominatim (OpenStreetMap) to get location names for `Coordinates`.
+  The free `ip-api.com` endpoint only speaks plain HTTP, so the `Current` lookup is unencrypted: anyone on the network
+  path can see it and alter the location it returns. Use `City` or `Coordinates` to avoid it.
 - Weather observations and forecasts are requested from the Open-Meteo API every 30 minutes. Ensure `ashell` has network
   access.
 - If an API call fails the module keeps showing the last successful reading and logs a warning.

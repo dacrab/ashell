@@ -1,19 +1,19 @@
 use crate::{
-    HEIGHT,
-    components::{Centerbox, menu::MenuType},
+    components::{ButtonUIRef, Centerbox, menu::MenuType},
     config::{self, BarSurface, Config, ModuleName, Modules, Surface, WorkspaceIndicatorFormat},
     get_log_spec,
-    i18n::{Localizer, init_localizer},
-    ipc::IpcCommand,
+    ipc::{IpcCommand, IpcEvent},
     modules::{
         self,
         custom_module::Custom,
         keyboard_layout::KeyboardLayout,
+        keyboard_locks::KeyboardLocks,
         keyboard_submap::KeyboardSubmap,
         media_player::MediaPlayer,
+        minimap::Minimap,
         notifications::Notifications,
         privacy::Privacy,
-        settings::{self, Settings},
+        settings::{self, PasswordDialog, Settings},
         system_info::SystemInfo,
         tempo::Tempo,
         tray::TrayModule,
@@ -23,9 +23,14 @@ use crate::{
     },
     osd::{self, Osd},
     outputs::{HasOutput, Outputs},
-    services::{ReadOnlyService, xdg_icons},
-    theme::{AshellTheme, BarLayout, backdrop_color, darken_color, init_theme, use_theme},
+    services::{
+        ReadOnlyService,
+        network::{PasswordReply, PasswordRequestId},
+        xdg_icons,
+    },
+    theme::{AshellTheme, BarLayout, Paint, backdrop_color, darken_color, init_theme, use_theme},
 };
+use ashell_i18n::{Localizer, init_localizer};
 use flexi_logger::LoggerHandle;
 use iced::futures::StreamExt;
 use iced::{
@@ -40,8 +45,26 @@ use std::{collections::HashMap, path::PathBuf};
 const OSD_WIDTH: u32 = 250;
 const OSD_HEIGHT: u32 = 64;
 
+/// Where the settings button likely is, before it was ever pressed: the menu
+/// opens at the left edge for a module on the left, the right edge otherwise.
+fn settings_button_guess(modules: &Modules) -> ButtonUIRef {
+    let left = modules
+        .left
+        .iter()
+        .any(|module| module.contains(&ModuleName::Settings));
+
+    ButtonUIRef {
+        position: iced::Point::new(if left { 0.0 } else { f32::MAX }, 0.0),
+        viewport: (0.0, 0.0),
+    }
+}
+
 fn resolve_localizer(config: &Config) -> Localizer {
-    Localizer::resolve(config.language.as_deref(), config.region.as_deref())
+    Localizer::resolve(
+        config.language.as_deref(),
+        config.region.as_deref(),
+        crate::i18n::CATALOGS,
+    )
 }
 
 pub struct GeneralConfig {
@@ -60,9 +83,11 @@ pub struct App {
     pub updates: Option<Updates>,
     pub workspaces: Workspaces,
     pub window_title: WindowTitle,
+    pub minimap: Minimap,
     pub system_info: SystemInfo,
     pub keyboard_layout: KeyboardLayout,
     pub keyboard_submap: KeyboardSubmap,
+    pub keyboard_locks: KeyboardLocks,
     pub tray: TrayModule,
     pub tempo: Tempo,
     pub privacy: Privacy,
@@ -70,6 +95,12 @@ pub struct App {
     pub media_player: MediaPlayer,
     pub notifications: Notifications,
     pub osd: Osd,
+    /// Where the settings menu was last opened from, to show a password
+    /// request there.
+    settings_menu_anchor: Option<(SurfaceId, ButtonUIRef)>,
+    /// The open settings menu was opened for a password request: it closes
+    /// once the request ends.
+    settings_menu_for_request: bool,
 }
 
 mod message;
@@ -83,7 +114,7 @@ impl App {
     ) -> impl FnOnce() -> (Self, Task<Message>) {
         move || {
             let mut outputs = Outputs::new(
-                BarLayout::from_appearance(&config.appearance.bar),
+                BarLayout::from_appearance(&config.appearance, &config.modules),
                 config.position,
                 config.layer,
                 config.appearance.scale_factor,
@@ -100,6 +131,7 @@ impl App {
             init_theme(AshellTheme::new(
                 config.position,
                 &config.appearance,
+                &config.modules,
                 &config.animations,
             ));
             init_localizer(resolve_localizer(&config));
@@ -129,9 +161,11 @@ impl App {
                     updates: config.updates.map(Updates::new),
                     workspaces: Workspaces::new(config.workspaces),
                     window_title: WindowTitle::new(config.window_title),
+                    minimap: Minimap::new(),
                     system_info: SystemInfo::new(config.system_info),
                     keyboard_layout: KeyboardLayout::new(config.keyboard_layout),
                     keyboard_submap: KeyboardSubmap::default(),
+                    keyboard_locks: KeyboardLocks::new(config.keyboard_locks),
                     tray: TrayModule::new(config.tray),
                     tempo: Tempo::new(config.tempo),
                     privacy: Privacy::default(),
@@ -139,6 +173,8 @@ impl App {
                     notifications,
                     media_player: MediaPlayer::new(config.media_player),
                     osd: Osd::new(config.osd),
+                    settings_menu_anchor: None,
+                    settings_menu_for_request: false,
                 },
                 warm_icons,
             )
@@ -149,6 +185,7 @@ impl App {
         init_theme(AshellTheme::new(
             config.position,
             &config.appearance,
+            &config.modules,
             &config.animations,
         ));
         init_localizer(resolve_localizer(&config));
@@ -200,6 +237,9 @@ impl App {
                 config.window_title,
             ));
 
+        self.minimap
+            .update(modules::minimap::Message::ConfigReloaded);
+
         self.system_info
             .update(modules::system_info::Message::ConfigReloaded(
                 config.system_info,
@@ -212,12 +252,18 @@ impl App {
             ))
             .map(Message::KeyboardLayout);
 
+        self.keyboard_locks
+            .update(modules::keyboard_locks::Message::ConfigReloaded(
+                config.keyboard_locks,
+            ));
+
         self.tempo
             .update(modules::tempo::Message::ConfigReloaded(config.tempo));
         self.settings
             .update(modules::settings::Message::ConfigReloaded(Box::new(
                 config.settings,
             )));
+        let password_task = self.sync_password_request(false);
         self.media_player
             .update(modules::media_player::Message::ConfigReloaded(
                 config.media_player,
@@ -233,7 +279,116 @@ impl App {
             .update(modules::tray::Message::ConfigReloaded(config.tray));
         self.osd.update(osd::Message::ConfigReloaded(config.osd));
 
-        Task::batch([close_custom_tooltips, workspaces_task, notifications_task])
+        Task::batch([
+            close_custom_tooltips,
+            workspaces_task,
+            notifications_task,
+            password_task,
+        ])
+    }
+
+    /// Shows the password request the settings module has now, or ends the
+    /// password dialog: the one of a request no longer pending, or the one the
+    /// user just closed when `dialog_closed`.
+    fn sync_password_request(&mut self, dialog_closed: bool) -> Task<Message> {
+        let menu = self.outputs.open_menu_of_type(&MenuType::Settings);
+        match self.settings.sync_password_request(menu.is_some()) {
+            PasswordDialog::Shown => match menu {
+                Some(menu) => self.focus_password_request(menu),
+                None => self.open_settings_for_password_request(),
+            },
+            PasswordDialog::Closed => self.password_dialog_closed(menu),
+            PasswordDialog::Unchanged if dialog_closed => self.password_dialog_closed(menu),
+            PasswordDialog::Unchanged => Task::none(),
+        }
+    }
+
+    /// Gives the settings menu `menu` the keyboard and focuses the password
+    /// input. The focus waits for the next update: widget operations run
+    /// before the surfaces requested in the same update exist.
+    fn focus_password_request(&self, menu: SurfaceId) -> Task<Message> {
+        Task::batch(vec![
+            self.outputs.request_keyboard(menu),
+            Task::perform(tokio::task::yield_now(), |()| {
+                Message::Settings(modules::settings::Message::FocusPasswordInput)
+            }),
+        ])
+    }
+
+    /// Closes the settings menu `menu` if it was opened for the request that
+    /// ended. Otherwise releases its keyboard, unless Escape needs it.
+    fn password_dialog_closed(&mut self, menu: Option<SurfaceId>) -> Task<Message> {
+        let for_request = std::mem::take(&mut self.settings_menu_for_request);
+        let enable_esc_key = self.general_config.enable_esc_key;
+        match menu {
+            Some(menu) if for_request => self.outputs.close_menu(menu, None, enable_esc_key),
+            Some(menu) if !enable_esc_key => self.outputs.release_keyboard(menu),
+            _ => Task::none(),
+        }
+    }
+
+    /// Opens the settings menu on the password dialog: where it was last
+    /// opened, or else on the first bar. With the bar hidden or no bar at all,
+    /// the requests are left to other agents.
+    fn open_settings_for_password_request(&mut self) -> Task<Message> {
+        if !self.outputs.bar_is_shown() {
+            info!("The bar is hidden, leaving the Wi-Fi password requests to other agents");
+            self.settings.decline_password_requests();
+            return Task::none();
+        }
+
+        let anchor = self
+            .settings_menu_anchor
+            .filter(|(id, _)| matches!(self.outputs.has(*id), Some(HasOutput::Main)))
+            .or_else(|| {
+                self.outputs
+                    .first_bar()
+                    .map(|id| (id, settings_button_guess(&self.general_config.modules)))
+            });
+        let Some((id, button_ui_ref)) = anchor else {
+            warn!("No bar to ask for a Wi-Fi password on, leaving it to other agents");
+            self.settings.decline_password_requests();
+            return Task::none();
+        };
+
+        self.toggle_settings_menu(id, button_ui_ref, true)
+    }
+
+    /// Toggles the settings menu of the bar `id`. One opened `for_request`
+    /// focuses nothing, since the user may be typing in another app and their
+    /// text and Enter would become the passphrase: its surface takes the
+    /// keyboard on demand, so the compositor hands it over when the user
+    /// clicks it, and that click focuses the input.
+    fn toggle_settings_menu(
+        &mut self,
+        id: SurfaceId,
+        button_ui_ref: ButtonUIRef,
+        for_request: bool,
+    ) -> Task<Message> {
+        self.settings_menu_anchor = Some((id, button_ui_ref));
+        self.settings_menu_for_request = for_request;
+
+        let opened = match self.settings.update(modules::settings::Message::MenuOpened) {
+            modules::settings::Action::Command(task) => task.map(Message::Settings),
+            _ => Task::none(),
+        };
+        let toggle = self.outputs.toggle_menu(
+            id,
+            MenuType::Settings,
+            button_ui_ref,
+            self.general_config.enable_esc_key,
+        );
+        let keyboard = match self.outputs.open_menu_of_type(&MenuType::Settings) {
+            Some(menu) if self.settings.shows_password_request() && for_request => {
+                self.outputs.request_keyboard(menu)
+            }
+            Some(menu) if self.settings.shows_password_request() => {
+                self.focus_password_request(menu)
+            }
+            _ => Task::none(),
+        };
+
+        Task::batch(vec![opened, toggle, keyboard])
     }
 
     pub fn theme(&self, id: SurfaceId) -> Theme {
@@ -250,6 +405,55 @@ impl App {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        let password_menu = self.password_menu();
+        let task = self.handle(message);
+
+        match password_menu {
+            Some(password_menu) => Task::batch(vec![task, self.password_menu_left(password_menu)]),
+            None => task,
+        }
+    }
+
+    /// The password request shown in an open settings menu, and the bar of
+    /// that menu.
+    fn password_menu(&self) -> Option<(PasswordRequestId, SurfaceId)> {
+        let request = self.settings.shown_password_request()?;
+        let menu = self.outputs.open_menu_of_type(&MenuType::Settings)?;
+        Some((request, self.outputs.bar_of(menu)?))
+    }
+
+    /// Ends the dialog of `request` when no open settings menu shows it
+    /// anymore. A menu closed while its bar is still there was closed by the
+    /// user, which cancels the request, or leaves it to other agents if the
+    /// menu opened by itself: a click meant for another app closes it too. A
+    /// menu lost with its bar (an output removed, surfaces recreated by a
+    /// reload) was not: the request shows again on a bar there is. Either way
+    /// the next request shows as a new one.
+    fn password_menu_left(
+        &mut self,
+        (request, bar): (PasswordRequestId, SurfaceId),
+    ) -> Task<Message> {
+        if self.settings.shown_password_request() != Some(request)
+            || self
+                .outputs
+                .open_menu_of_type(&MenuType::Settings)
+                .is_some()
+        {
+            return Task::none();
+        }
+
+        let closed_by_user = matches!(self.outputs.has(bar), Some(HasOutput::Main));
+        let reply = closed_by_user.then_some(if self.settings_menu_for_request {
+            PasswordReply::Decline
+        } else {
+            PasswordReply::Cancel
+        });
+        self.settings.close_password_request(reply);
+        self.settings_menu_for_request = false;
+        self.sync_password_request(false)
+    }
+
+    fn handle(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::ConfigChanged(config) => {
                 info!("New config: {config:?}");
@@ -259,8 +463,8 @@ impl App {
                     self.general_config.outputs, config.outputs
                 );
                 let (bar_position, bar_layout, scale_factor) =
-                    use_theme(|t| (t.bar_position, t.bar_layout(), t.scale_factor));
-                let new_layout = BarLayout::from_appearance(&config.appearance.bar);
+                    use_theme(|t| (t.bar_position, t.bar_layout, t.scale_factor));
+                let new_layout = BarLayout::from_appearance(&config.appearance, &config.modules);
                 if self.general_config.outputs != config.outputs
                     || bar_position != config.position
                     || bar_layout != new_layout
@@ -283,6 +487,9 @@ impl App {
 
                 Task::batch(tasks)
             }
+            Message::ToggleMenu(MenuType::Settings, id, button_ui_ref) => {
+                self.toggle_settings_menu(id, button_ui_ref, false)
+            }
             Message::ToggleMenu(menu_type, id, button_ui_ref) => {
                 let mut cmd = vec![];
                 match &menu_type {
@@ -294,16 +501,6 @@ impl App {
                     MenuType::Tray(name) => {
                         self.tray
                             .update(modules::tray::Message::MenuOpened(name.clone()));
-                    }
-                    MenuType::Settings => {
-                        cmd.push(
-                            match self.settings.update(modules::settings::Message::MenuOpened) {
-                                modules::settings::Action::Command(task) => {
-                                    task.map(Message::Settings)
-                                }
-                                _ => Task::none(),
-                            },
-                        );
                     }
                     MenuType::MediaPlayer
                         if !self.outputs.menu_of_type_is_open(&MenuType::MediaPlayer) =>
@@ -376,6 +573,10 @@ impl App {
                 self.window_title.update(msg);
                 Task::none()
             }
+            Message::Minimap(msg) => {
+                self.minimap.update(msg);
+                Task::none()
+            }
             Message::SystemInfo(msg) => {
                 self.system_info.update(msg);
                 Task::none()
@@ -386,6 +587,10 @@ impl App {
                 .map(Message::KeyboardLayout),
             Message::KeyboardSubmap(message) => {
                 self.keyboard_submap.update(message);
+                Task::none()
+            }
+            Message::KeyboardLocks(message) => {
+                self.keyboard_locks.update(message);
                 Task::none()
             }
             Message::Tray(msg) => match self.tray.update(msg) {
@@ -404,9 +609,17 @@ impl App {
                     task.map(Message::Tray),
                 ]),
                 modules::tray::Action::TrayMenuCommandKeepOpen(task) => task.map(Message::Tray),
-                modules::tray::Action::CloseTrayMenu(name) => self
-                    .outputs
-                    .close_all_menu_if(MenuType::Tray(name), self.general_config.enable_esc_key),
+                modules::tray::Action::CloseTrayMenus(names) => Task::batch(
+                    names
+                        .into_iter()
+                        .map(|name| {
+                            self.outputs.close_all_menu_if(
+                                MenuType::Tray(name),
+                                self.general_config.enable_esc_key,
+                            )
+                        })
+                        .collect::<Vec<_>>(),
+                ),
             },
             Message::Tempo(message) => match self.tempo.update(message) {
                 modules::tempo::Action::None => Task::none(),
@@ -428,13 +641,11 @@ impl App {
                         self.outputs.request_keyboard(id),
                     ])
                 }
-                modules::settings::Action::ReleaseKeyboard(id) => self.outputs.release_keyboard(id),
-                modules::settings::Action::ReleaseKeyboardWithCommand(id, task) => {
-                    Task::batch(vec![
-                        task.map(Message::Settings),
-                        self.outputs.release_keyboard(id),
-                    ])
-                }
+                modules::settings::Action::SyncPasswordRequest => self.sync_password_request(false),
+                modules::settings::Action::PasswordDialogClosed(task) => Task::batch(vec![
+                    task.map(Message::Settings),
+                    self.sync_password_request(true),
+                ]),
                 modules::settings::Action::OpenTooltipMenu(id, menu_type, ui_ref) => {
                     self.outputs.toggle_menu(id, menu_type, ui_ref, false)
                 }
@@ -459,7 +670,7 @@ impl App {
                     };
 
                     let (bar_layout, bar_position, scale_factor) =
-                        use_theme(|t| (t.bar_layout(), t.bar_position, t.scale_factor));
+                        use_theme(|t| (t.bar_layout, t.bar_position, t.scale_factor));
                     let task = self.outputs.add(
                         bar_layout,
                         &self.general_config.outputs,
@@ -481,7 +692,7 @@ impl App {
                 OutputEvent::Removed(output_id) => {
                     info!("Output destroyed");
                     let (bar_layout, bar_position, scale_factor) =
-                        use_theme(|t| (t.bar_layout(), t.bar_position, t.scale_factor));
+                        use_theme(|t| (t.bar_layout, t.bar_position, t.scale_factor));
                     self.outputs.remove(
                         bar_layout,
                         bar_position,
@@ -518,7 +729,7 @@ impl App {
             }
             Message::ResumeFromSleep => {
                 let (bar_layout, bar_position, scale_factor) =
-                    use_theme(|t| (t.bar_layout(), t.bar_position, t.scale_factor));
+                    use_theme(|t| (t.bar_layout, t.bar_position, t.scale_factor));
                 self.outputs.sync(
                     bar_layout,
                     &self.general_config.outputs,
@@ -563,25 +774,34 @@ impl App {
                     IpcCommand::VolumeUp { .. } => self.settings.volume_adjust(true),
                     IpcCommand::VolumeDown { .. } => self.settings.volume_adjust(false),
                     IpcCommand::VolumeToggleMute { .. } => self.settings.toggle_mute(),
+                    IpcCommand::VolumeSetMute { state, .. } => self.settings.set_mute(*state),
                     IpcCommand::MicrophoneUp { .. } => self.settings.microphone_adjust(true),
                     IpcCommand::MicrophoneDown { .. } => self.settings.microphone_adjust(false),
                     IpcCommand::MicrophoneToggleMute { .. } => {
                         self.settings.microphone_toggle_mute()
                     }
+                    IpcCommand::MicrophoneSetMute { state, .. } => {
+                        self.settings.set_microphone_mute(*state)
+                    }
                     IpcCommand::BrightnessUp { .. } => self.settings.brightness_adjust(true),
                     IpcCommand::BrightnessDown { .. } => self.settings.brightness_adjust(false),
                     IpcCommand::ToggleAirplaneMode { .. } => self.settings.toggle_airplane(),
+                    IpcCommand::SetAirplaneMode { state, .. } => self.settings.set_airplane(*state),
                     IpcCommand::ToggleIdleInhibitor { .. } => self.settings.toggle_idle_inhibitor(),
-                    IpcCommand::ToggleVisibility => {
+                    IpcCommand::SetIdleInhibitor { state, .. } => {
+                        self.settings.set_idle_inhibitor(*state)
+                    }
+                    IpcCommand::ToggleVisibility | IpcCommand::SetVisibility { .. } => {
                         warn!(
-                            "IpcCommand::ToggleVisibility reached IpcOsdCommand handler; use Message::ToggleVisibility instead"
+                            "visibility IPC command reached IpcOsdCommand handler; use Message::ToggleVisibility or Message::SetVisibility instead"
                         );
                         modules::settings::Action::None
                     }
-                    IpcCommand::LoadConfig { .. } => {
-                        warn!(
-                            "IpcCommand::LoadConfig reached IpcOsdCommand handler; use Message::LoadConfig instead"
-                        );
+                    IpcCommand::LoadConfig { .. }
+                    | IpcCommand::NotificationsClear { .. }
+                    | IpcCommand::NotificationsInvoke { .. }
+                    | IpcCommand::NotificationsList => {
+                        warn!("Non-OSD command reached IpcOsdCommand handler");
                         modules::settings::Action::None
                     }
                 };
@@ -613,21 +833,26 @@ impl App {
                 _ => Task::none(),
             },
             Message::None => Task::none(),
-            Message::ToggleVisibility => {
-                let task = self.outputs.toggle_visibility();
-
-                if self.outputs.bar_is_shown() {
-                    task
-                } else {
-                    // A menu surface spans the whole output and keeps accepting
-                    // input there, so hiding the bar has to close it instead of
-                    // leaving it floating over the desktop.
-                    Task::batch(vec![
-                        task,
-                        self.outputs
-                            .close_all_menus(self.general_config.enable_esc_key),
-                    ])
-                }
+            Message::ToggleVisibility => self.set_bar_visibility(!self.outputs.bar_is_shown()),
+            Message::SetVisibility(shown) => self.set_bar_visibility(shown),
+            Message::IpcQuery(cmd, reply) => {
+                let response = match cmd {
+                    IpcCommand::NotificationsList => {
+                        if self
+                            .general_config
+                            .modules
+                            .contains(&ModuleName::Notifications)
+                        {
+                            self.notifications
+                                .list_json()
+                                .unwrap_or_else(|e| format!("error {e}"))
+                        } else {
+                            "error Notifications module is disabled".to_string()
+                        }
+                    }
+                    other => format!("error {other} is not a query"),
+                };
+                Task::perform(reply.send(response), |_| Message::None)
             }
             Message::LoadConfig(config_file) => match config::read_config(&config_file) {
                 Ok(config) => {
@@ -642,6 +867,28 @@ impl App {
         }
     }
 
+    /// Show or hide the bar, closing open menus when it goes away. A menu
+    /// surface spans the whole output and keeps accepting input there, so
+    /// hiding the bar has to close it instead of leaving it floating over the
+    /// desktop.
+    fn set_bar_visibility(&mut self, shown: bool) -> Task<Message> {
+        if self.outputs.bar_is_shown() == shown {
+            return Task::none();
+        }
+
+        let task = self.outputs.set_visibility(shown);
+
+        if shown {
+            task
+        } else {
+            Task::batch(vec![
+                task,
+                self.outputs
+                    .close_all_menus(self.general_config.enable_esc_key),
+            ])
+        }
+    }
+
     pub fn view(&'_ self, id: SurfaceId) -> Element<'_, Message> {
         match self.outputs.has(id) {
             Some(HasOutput::Main) => {
@@ -651,24 +898,33 @@ impl App {
 
                 let [left, center, right] = self.modules_section(id);
 
-                let (space, bar_surface, menu, animations_enabled, bar_radius, blur, bar_layout) =
-                    use_theme(|t| {
-                        (
-                            t.space,
-                            t.bar_surface,
-                            t.menu,
-                            t.animations_enabled,
-                            t.bar_border_radius(),
-                            t.surface(Surface::Bar).blur,
-                            t.bar_layout(),
-                        )
-                    });
+                let (
+                    space,
+                    bar_surface,
+                    menu,
+                    animations_enabled,
+                    bar_radius,
+                    bar_border,
+                    blur,
+                    bar_layout,
+                ) = use_theme(|t| {
+                    (
+                        t.space,
+                        t.bar_layout.surface,
+                        t.menu,
+                        t.animations_enabled,
+                        t.bar_border_radius(),
+                        t.bar_border,
+                        t.surface(Surface::Bar).blur,
+                        t.bar_layout,
+                    )
+                });
                 let centerbox = Centerbox::new([left, center, right])
                     .animated(animations_enabled)
                     .spacing(space.xxs)
                     .width(Length::Fill)
                     .align_items(Alignment::Center)
-                    .height((HEIGHT + bar_layout.vertical_padding()) as f32)
+                    .height(bar_layout.height() as f32)
                     .padding(bar_layout.padding());
 
                 let menu_is_open = self.outputs.menu_is_open();
@@ -693,7 +949,8 @@ impl App {
                     },
                     border: iced::Border {
                         radius: bar_radius,
-                        ..Default::default()
+                        width: bar_border.width,
+                        color: Paint::surface(t, bar_border.color.color(t)).color(),
                     },
                     ..Default::default()
                 };
@@ -842,11 +1099,27 @@ impl App {
             }),
             // Always subscribe to audio/brightness services so OSD works
             // even when the Settings module isn't in the module list.
-            self.settings.subscription().map(Message::Settings),
-            crate::ipc::subscription().map(|cmd| match cmd {
-                IpcCommand::ToggleVisibility => Message::ToggleVisibility,
-                IpcCommand::LoadConfig { file } => Message::LoadConfig(file),
-                other => Message::IpcOsdCommand(other),
+            self.settings
+                .subscription(self.general_config.modules.contains(&ModuleName::Settings))
+                .map(Message::Settings),
+            crate::ipc::subscription().map(|event| match event {
+                IpcEvent::Query(cmd, reply) => Message::IpcQuery(cmd, reply),
+                IpcEvent::Command(cmd) => match cmd {
+                    IpcCommand::ToggleVisibility => Message::ToggleVisibility,
+                    IpcCommand::SetVisibility { state } => Message::SetVisibility(state),
+                    IpcCommand::LoadConfig { file } => Message::LoadConfig(file),
+                    IpcCommand::NotificationsClear { id } => Message::Notifications(match id {
+                        Some(id) => modules::notifications::Message::CloseNotificationById(id),
+                        None => modules::notifications::Message::ClearNotifications,
+                    }),
+                    IpcCommand::NotificationsInvoke { id, action } => {
+                        Message::Notifications(modules::notifications::Message::InvokeIpc {
+                            id,
+                            action,
+                        })
+                    }
+                    other => Message::IpcOsdCommand(other),
+                },
             }),
         ])
     }

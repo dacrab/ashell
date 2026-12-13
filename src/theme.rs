@@ -1,10 +1,12 @@
 use std::cell::RefCell;
 
 use crate::{
+    HEIGHT,
     components::button::{ButtonHierarchy, ButtonKind},
     config::{
-        Appearance, AppearanceColor, BackgroundLevel, BarAppearance, BarMargin, BarPadding,
-        BarRadius, BarSurface, MenuAppearance, Position, RadiusSize, SpaceSize, Surface,
+        self, Appearance, AppearanceColor, BackgroundLevel, BarMargin, BarPadding, BarRadius,
+        BarSurface, ColorRef, FontSizeScale, MenuAppearance, ModuleName, Modules,
+        ModulesAppearance, Position, RadiusSize, SpaceSize, Surface,
     },
 };
 use iced::{
@@ -109,18 +111,39 @@ pub struct BarLayout {
     pub surface: BarSurface,
     pub margin: BarMargin,
     pub padding: BarPadding,
+    /// Height inside the padding: `HEIGHT`, or more when a module's
+    /// `font_size` needs it.
+    pub content_height: f64,
 }
 
 impl BarLayout {
-    pub fn from_appearance(bar: &BarAppearance) -> Self {
-        Self::new(bar.surface, bar.margin, bar.padding)
-    }
+    pub fn from_appearance(appearance: &Appearance, layout: &Modules) -> Self {
+        let bar = &appearance.bar;
+        let (space, font_size) = (Space::default(), FontSize::default());
+        // The room `HEIGHT` leaves around `lg` text, the largest that fits it,
+        // kept around each module's tallest element.
+        let room = HEIGHT - f64::from(font_size.lg);
+        let content_height = appearance
+            .modules
+            .overrides
+            .iter()
+            .filter(|(name, _)| layout.contains(name))
+            .filter_map(|(name, style)| style.font_size.map(|size| (name, size)))
+            .map(|(name, size)| {
+                let size = font_size.resolve(size);
+                let tallest = match name {
+                    ModuleName::Workspaces => workspace_button_height(&space, &font_size, size),
+                    _ => size,
+                };
+                f64::from(tallest) + room
+            })
+            .fold(HEIGHT, f64::max);
 
-    fn new(surface: BarSurface, margin: BarMargin, padding: BarPadding) -> Self {
         Self {
-            surface,
-            margin,
-            padding,
+            surface: bar.surface,
+            margin: bar.margin,
+            padding: bar.padding,
+            content_height,
         }
     }
 
@@ -134,11 +157,16 @@ impl BarLayout {
         }
     }
 
-    /// Extra surface height the padding needs on top of the content height.
-    pub fn vertical_padding(&self) -> f64 {
-        let p = self.padding();
-        f64::from(p.top + p.bottom)
+    /// The content height plus the vertical padding.
+    pub fn height(&self) -> f64 {
+        self.content_height + f64::from(self.padding().y())
     }
+}
+
+/// Height of a workspace button around text of `font_size`: sized for `xs`
+/// text, it grows with it.
+pub fn workspace_button_height(space: &Space, font: &FontSize, font_size: f32) -> f32 {
+    space.md + (font_size - font.xs).max(0.0)
 }
 
 #[derive(Debug, Copy, Clone)]
@@ -156,12 +184,35 @@ impl Default for FontSize {
         Self {
             xs: 10.0,
             sm: 12.0,
-            md: 16.0,
-            lg: 20.0,
-            xl: 22.0,
+            md: 14.0,
+            lg: 16.0,
+            xl: 20.0,
             xxl: 32.0,
         }
     }
+}
+
+impl FontSize {
+    pub fn resolve(&self, size: FontSizeScale) -> f32 {
+        match size {
+            FontSizeScale::Xxs => self.xxs,
+            FontSizeScale::Xs => self.xs,
+            FontSizeScale::Sm => self.sm,
+            FontSizeScale::Md => self.md,
+            FontSizeScale::Lg => self.lg,
+            FontSizeScale::Xl => self.xl,
+            FontSizeScale::Xxl => self.xxl,
+        }
+    }
+}
+
+/// The style of a module island, resolved from `appearance.modules`
+#[derive(Debug, Clone, Copy)]
+pub struct IslandStyle {
+    pub radius: border::Radius,
+    pub padding: iced::Padding,
+    pub border: Option<config::Border>,
+    pub background: Option<ColorRef>,
 }
 
 /// Everything that varies from one surface to the next.
@@ -183,10 +234,10 @@ pub struct AshellTheme {
     pub radius: Radius,
     pub font_size: FontSize,
     pub bar_position: Position,
-    pub bar_surface: BarSurface,
     pub bar_radius: BarRadius,
-    pub bar_margin: BarMargin,
-    pub bar_padding: BarPadding,
+    pub bar_border: config::Border,
+    pub bar_layout: BarLayout,
+    pub modules: ModulesAppearance,
     pub menu: MenuAppearance,
     pub workspace_colors: Vec<AppearanceColor>,
     pub special_workspace_colors: Option<Vec<AppearanceColor>>,
@@ -197,7 +248,7 @@ pub struct AshellTheme {
 impl Default for AshellTheme {
     fn default() -> Self {
         let appearance = Appearance::default();
-        base_theme_from_appearance(&appearance, Position::default(), false)
+        base_theme_from_appearance(&appearance, &Modules::default(), Position::default(), false)
     }
 }
 
@@ -517,6 +568,7 @@ fn build_iced_theme(base: Palette, extended: palette::Extended, opacity: f32) ->
 
 fn base_theme_from_appearance(
     appearance: &Appearance,
+    layout: &Modules,
     bar_position: Position,
     animations_enabled: bool,
 ) -> AshellTheme {
@@ -528,10 +580,10 @@ fn base_theme_from_appearance(
         radius: Radius::default(),
         font_size: FontSize::default(),
         bar_position,
-        bar_surface: appearance.bar.surface,
         bar_radius: appearance.bar.radius,
-        bar_margin: appearance.bar.margin,
-        bar_padding: appearance.bar.padding,
+        bar_border: appearance.bar.border,
+        bar_layout: BarLayout::from_appearance(appearance, layout),
+        modules: appearance.modules.clone(),
         menu: appearance.menu,
         workspace_colors: appearance.workspace_colors.clone(),
         special_workspace_colors: appearance.special_workspace_colors.clone(),
@@ -553,25 +605,107 @@ impl AshellTheme {
     pub fn new(
         position: Position,
         appearance: &Appearance,
+        layout: &Modules,
         animations: &crate::config::AnimationsConfig,
     ) -> Self {
-        base_theme_from_appearance(appearance, position, animations.enabled)
+        base_theme_from_appearance(appearance, layout, position, animations.enabled)
     }
 
     pub fn surface(&self, surface: Surface) -> &SurfaceTheme {
         &self.surfaces[surface as usize]
     }
 
-    pub fn bar_layout(&self) -> BarLayout {
-        BarLayout::new(self.bar_surface, self.bar_margin, self.bar_padding)
+    /// How much taller than `HEIGHT` the bar content is, to round the bar,
+    /// the islands and the workspace buttons in proportion.
+    pub fn bar_scale(&self) -> f32 {
+        (self.bar_layout.content_height / HEIGHT) as f32
     }
 
     pub fn bar_border_radius(&self) -> border::Radius {
+        self.scaled_radius(self.bar_radius)
+    }
+
+    fn scaled_radius(&self, radius: BarRadius) -> border::Radius {
+        let resolve = |size| self.radius.resolve(size) * self.bar_scale();
         border::Radius {
-            top_left: self.radius.resolve(self.bar_radius.top_left),
-            top_right: self.radius.resolve(self.bar_radius.top_right),
-            bottom_right: self.radius.resolve(self.bar_radius.bottom_right),
-            bottom_left: self.radius.resolve(self.bar_radius.bottom_left),
+            top_left: resolve(radius.top_left),
+            top_right: resolve(radius.top_right),
+            bottom_right: resolve(radius.bottom_right),
+            bottom_left: resolve(radius.bottom_left),
+        }
+    }
+
+    /// Island of a module on its own: its override, then `default`.
+    pub fn module_island_style(&self, name: &ModuleName) -> IslandStyle {
+        let default = &self.modules.default;
+        let module = self.modules.overrides.get(name);
+
+        self.island_style(
+            module.and_then(|m| m.radius).or(default.radius),
+            module.and_then(|m| m.padding).or(default.padding),
+            module.and_then(|m| m.border).or(default.border),
+            module.and_then(|m| m.background).or(default.background),
+        )
+    }
+
+    pub fn module_text_color(&self, name: &ModuleName) -> Option<ColorRef> {
+        self.modules.overrides.get(name).and_then(|m| m.text_color)
+    }
+
+    /// Space between a module's own elements: its override, else `default`,
+    /// the module's built-in value.
+    pub fn module_spacing(&self, name: &ModuleName, default: f32) -> f32 {
+        self.modules
+            .overrides
+            .get(name)
+            .and_then(|m| m.spacing)
+            .map_or(default, Into::into)
+    }
+
+    /// Size of a module's main text: its override, else `default`, the
+    /// module's built-in size.
+    pub fn module_font_size(&self, name: &ModuleName, default: f32) -> f32 {
+        self.modules
+            .overrides
+            .get(name)
+            .and_then(|m| m.font_size)
+            .map_or(default, |size| self.font_size.resolve(size))
+    }
+
+    pub fn group_spacing(&self) -> f32 {
+        self.modules.group.spacing.map_or(0.0, Into::into)
+    }
+
+    pub fn group_island_style(&self) -> IslandStyle {
+        let (group, default) = (&self.modules.group, &self.modules.default);
+
+        self.island_style(
+            group.radius.or(default.radius),
+            group.padding.or(default.padding),
+            group.border.or(default.border),
+            group.background.or(default.background),
+        )
+    }
+
+    fn island_style(
+        &self,
+        radius: Option<BarRadius>,
+        padding: Option<BarPadding>,
+        border: Option<config::Border>,
+        background: Option<ColorRef>,
+    ) -> IslandStyle {
+        IslandStyle {
+            radius: radius.map_or((self.radius.lg * self.bar_scale()).into(), |radius| {
+                self.scaled_radius(radius)
+            }),
+            padding: padding.map_or(iced::Padding::ZERO, |padding| iced::Padding {
+                top: padding.top.into(),
+                right: padding.right.into(),
+                bottom: padding.bottom.into(),
+                left: padding.left.into(),
+            }),
+            border,
+            background,
         }
     }
 
@@ -817,8 +951,9 @@ impl AshellTheme {
         is_urgent: bool,
         is_active: bool,
         colors: Option<Option<AppearanceColor>>,
+        height: f32,
     ) -> impl Fn(&Theme, Status) -> button::Style + use<> {
-        let radius_lg = self.radius.lg;
+        let radius = height / 2.0;
         move |theme: &Theme, status: Status| {
             // An active or urgent workspace is a mark drawn on the bar, so it
             // stays opaque; everything else is part of the bar and fades with it.
@@ -876,7 +1011,7 @@ impl AshellTheme {
                     } else {
                         bg_weak
                     },
-                    radius: radius_lg.into(),
+                    radius: radius.into(),
                 },
                 text_color: if is_urgent && is_empty {
                     theme.extended_palette().danger.base.text
@@ -969,14 +1104,16 @@ impl AshellTheme {
 
     /// Module button style: transparent base with hover highlight.
     /// The module-group background is handled by `module_group`, not the button.
-    pub fn module_button_style(&self) -> impl Fn(&Theme, Status) -> button::Style + use<> {
-        let radius_lg = self.radius.lg;
+    pub fn module_button_style(
+        &self,
+        island_style: IslandStyle,
+    ) -> impl Fn(&Theme, Status) -> button::Style + use<> {
         move |theme, status| {
             let mut base = button::Style {
                 background: None,
                 border: Border {
                     width: 0.0,
-                    radius: radius_lg.into(),
+                    radius: island_style.radius,
                     color: Color::TRANSPARENT,
                 },
                 text_color: theme.palette().text,

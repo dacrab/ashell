@@ -1,7 +1,7 @@
 [package]
 name = "ashell-services"
 description = "UI-agnostic backend services for ashell"
-version = "0.11.0"
+version = "0.12.1"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -10,18 +10,143 @@ repository.workspace = true
 publish = false
 
 [features]
-bluetooth = ["rfkill", "dep:zbus", "tokio/time"]
-rfkill = ["dep:anyhow", "dep:inotify", "dep:log", "dep:tokio", "tokio/process"]
+airplane = ["rfkill", "dep:anyhow", "dep:log"]
+audio = [
+    "dep:anyhow",
+    "dep:libc",
+    "dep:libpulse-binding",
+    "dep:log",
+    "dep:tokio",
+    "tokio/sync",
+]
+bluetooth = ["rfkill", "dep:anyhow", "dep:log", "dep:zbus", "tokio/time"]
+brightness = [
+    "dep:anyhow",
+    "dep:log",
+    "dep:tokio",
+    "dep:udev",
+    "dep:zbus",
+    "tokio/net",
+    "tokio/time",
+]
+idle_inhibitor = [
+    "dep:anyhow",
+    "dep:libc",
+    "dep:log",
+    "dep:wayland-client",
+    "dep:wayland-protocols",
+    "dep:wayland-protocols-wlr",
+]
+keyboard_locks = [
+    "dep:anyhow",
+    "dep:log",
+    "dep:tokio",
+    "dep:udev",
+    "dep:wayland-client",
+    "dep:wayland-protocols",
+    "tokio/macros",
+    "tokio/net",
+    "tokio/time",
+    "wayland-protocols/staging",
+]
+logind = ["dep:anyhow", "dep:log", "dep:tokio", "dep:zbus", "tokio/time"]
+network = [
+    "dep:anyhow",
+    "dep:log",
+    "dep:tokio",
+    "dep:zbus",
+    "tokio/rt",
+    "tokio/sync",
+    "tokio/time",
+]
+notifications = [
+    "xdg_icons",
+    "dep:anyhow",
+    "dep:bytes",
+    "dep:log",
+    "dep:regex",
+    "dep:tokio",
+    "dep:url",
+    "dep:zbus",
+    "tokio/rt",
+    "tokio/sync",
+]
+privacy = [
+    "dep:anyhow",
+    "dep:inotify",
+    "dep:log",
+    "dep:pipewire",
+    "dep:tokio",
+    "tokio/rt",
+    "tokio/sync",
+    "tokio/time",
+]
+rfkill = [
+    "dep:anyhow",
+    "dep:inotify",
+    "dep:libc",
+    "dep:log",
+    "dep:tokio",
+    "dep:udev",
+    "tokio/net",
+    "tokio/time",
+]
 serde = ["dep:serde"]
+# Test helpers, for dev-dependencies only: PasswordRequestId::for_tests
+testing = []
 throttle = ["dep:pin-project-lite", "dep:tokio", "tokio/time"]
 upower = ["throttle", "dep:anyhow", "dep:log", "dep:tokio", "dep:zbus"]
+weather = [
+    "dep:anyhow",
+    "dep:chrono",
+    "dep:log",
+    "dep:reqwest",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:tokio",
+    "chrono/std",
+    "serde/std",
+    "tokio/time",
+]
+xdg_icons = [
+    "dep:freedesktop-icons",
+    "dep:linicon-theme",
+    "dep:log",
+    "dep:tokio",
+    "tokio/rt",
+]
 
 [dependencies]
 futures = "0.3"
+bytes = { version = "1", optional = true }
 anyhow = { workspace = true, optional = true }
+chrono = { workspace = true, optional = true }
+freedesktop-icons = { version = "0.4", optional = true }
 inotify = { workspace = true, optional = true }
+libc = { version = "0.2.182", optional = true }
+libpulse-binding = { version = "2.28", features = ["pa_v15"], optional = true }
+linicon-theme = { version = "1.2.0", optional = true }
 log = { workspace = true, optional = true }
 pin-project-lite = { version = "0.2.16", optional = true }
-serde = { version = "1", default-features = false, features = ["derive"], optional = true }
+pipewire = { version = "0.10", optional = true }
+regex = { workspace = true, optional = true }
+reqwest = { version = "0.13", default-features = false, features = [
+    "json",
+    "rustls",
+], optional = true }
+serde = { version = "1", default-features = false, features = [
+    "derive",
+], optional = true }
+serde_json = { version = "1", optional = true }
 tokio = { workspace = true, optional = true }
+url = { workspace = true, optional = true }
+udev = { version = "0.9", features = ["send", "sync"], optional = true }
+wayland-client = { version = "0.31", optional = true }
+wayland-protocols = { version = "0.32", features = [
+    "client",
+    "unstable",
+], optional = true }
+wayland-protocols-wlr = { version = "0.3", features = [
+    "client",
+], optional = true }
 zbus = { workspace = true, optional = true }

@@ -12,7 +12,7 @@ help:
 	@echo "  start         Run the build"
 	@echo "  install       Install the build (supports DESTDIR and PREFIX)"
 	@echo "  fmt           Format the code"
-	@echo "  check         Verify formatting, lint and check the code"
+	@echo "  check         Format, check, lint and test the code"
 
 build:
 	cargo build --release
@@ -29,5 +29,5 @@ fmt:
 check:
 	cargo fmt --all -- --check
 	cargo check --workspace
-	cargo clippy --workspace --all-features -- -D warnings
+	cargo clippy --workspace -- -D warnings
 	cargo test --workspace --all-features

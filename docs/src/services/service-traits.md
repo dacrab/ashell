@@ -6,7 +6,7 @@ The service abstraction is defined in `src/services/mod.rs`. It provides a stand
 
 Services are being moved to the `ashell-services` workspace crate (`crates/ashell-services/`), which does not depend on iced or any other UI toolkit. The crate imposes no service trait: the traits on this page are iced glue and stay in ashell. Each crate service is a plain API built on `futures` types, typically:
 
-- plain data types (`PartialEq`, with a `Default` for the unavailable state) so reactive UIs can diff them;
+- plain data types (`PartialEq`, with a `Default` or a `None` in the stream for the unavailable state) so reactive UIs can diff them;
 - a cloneable **handle** holding the connection;
 - a **command** enum and an `execute(command)` method on the handle, which owns the command semantics (e.g. what toggling means, how long discovery lasts);
 - an **updates** stream that yields the current state as soon as it is subscribed, then a fresh snapshot on every change. It is the single source of truth: commands return only success or failure, and their effect arrives through the stream.
@@ -20,9 +20,11 @@ bluetooth.execute(BluetoothCommand::Toggle).await?;
 
 ashell wraps each of them in a small module under `src/services/` (e.g. `src/services/bluetooth.rs`) that implements `ReadOnlyService`/`Service`: `subscribe` connects, sends `Init` with the handle and the first snapshot, then forwards the rest of the stream as `Update`s; `command` runs `execute` and produces no message. Other UIs write their own glue on the same API.
 
+A snapshot stays cheap even when the state is large: the notifications daemon keeps each notification behind an `Arc`, so a snapshot copies one pointer per notification whatever its icon weighs, and the stream is a `watch` channel, so a consumer that falls behind gets the latest snapshot instead of a backlog. Its consumer tells what arrived, was replaced or closed by comparing the `(id, revision)` pairs of two snapshots.
+
 Each service sits behind a cargo feature of the same name, so consumers only compile the services, and pull in the system dependencies, they need. The crate has no default features.
 
-Currently migrated: Bluetooth (`bluetooth` feature) and UPower (`upower` feature). Shared helpers that are not services live in plain modules, e.g. `rfkill` (soft-block state and change notifications, used by both bluetooth and network) and `throttle` (a stream rate limiter). The optional `serde` feature derives `Deserialize` on types that appear in configuration, such as `upower::PeripheralDeviceKind`.
+Currently migrated: airplane mode (`airplane` feature), audio (`audio` feature), Bluetooth (`bluetooth` feature), brightness (`brightness` feature), idle inhibitor (`idle_inhibitor` feature), logind (`logind` feature), network (`network` feature), notifications (`notifications` feature), privacy (`privacy` feature) and UPower (`upower` feature); keyboard locks (`keyboard_locks` feature) was written there from the start. Shared helpers that are not services live in plain modules, e.g. `rfkill` (the kernel rfkill interface: the switch table as a stream or read once, soft-block writes, and a sysfs soft-block read for when `/dev/rfkill` is root-only; airplane mode and Bluetooth both follow the stream), `throttle` (a stream rate limiter) and `xdg_icons` (icon lookup by name). The plumbing the services share is private to the crate, so a new service reuses it instead of copying it: `stream` (`channel`, which runs the task behind an updates stream, and `send`, which skips a snapshot equal to the last one sent), `bus` (`has_owner` and `owner_watch` for bus-name ownership, and `properties_changed` with `changes_any` for one `PropertiesChanged` subscription covering every object of a daemon, filtered to the properties the service shows, or `interface_properties_changed` for those of some interfaces only, which the bus then filters) and `retry` (`RETRY_DELAY`, and `failed`, which warns about the first of a run of failures and logs the retries at debug level). The optional `serde` feature derives `Deserialize` on types that appear in configuration, such as `upower::PeripheralDeviceKind`.
 
 ## ServiceEvent
 
@@ -37,7 +39,7 @@ pub enum ServiceEvent<S: ReadOnlyService> {
 }
 ```
 
-- **`Init(S)`**: Sent once when the service starts. Contains the full initial state.
+- **`Init(S)`**: Sent when the service becomes available. Contains the full initial state. A service that can go away (e.g. brightness, when the backlight device is removed) sends an `Update` with its unavailable state, and `Init` again when it comes back.
 - **`Update(S::UpdateEvent)`**: Sent whenever the service state changes. Contains only the change delta.
 - **`Error(S::Error)`**: Sent when the service encounters an error.
 

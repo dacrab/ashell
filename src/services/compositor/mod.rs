@@ -7,9 +7,11 @@ pub mod hyprland;
 pub mod mangowc;
 pub mod niri;
 pub mod types;
+pub mod wayfire;
 
 pub use self::types::{
     CompositorChoice, CompositorCommand, CompositorEvent, CompositorService, CompositorState,
+    CompositorWindow,
 };
 
 use crate::services::{ReadOnlyService, Service, ServiceEvent};
@@ -63,6 +65,7 @@ async fn broadcaster_event_loop(tx: broadcast::Sender<ServiceEvent<CompositorSer
         CompositorChoice::Hyprland => hyprland::run_listener(&tx).await,
         CompositorChoice::Niri => niri::run_listener(&tx).await,
         CompositorChoice::Mango => mangowc::run_listener(&tx).await,
+        CompositorChoice::Wayfire => wayfire::run_listener(&tx).await,
         CompositorChoice::Generic => generic::run_listener(&tx).await,
     };
 
@@ -80,10 +83,12 @@ fn detect_backend() -> Option<CompositorChoice> {
             Some(CompositorChoice::Niri)
         } else if mangowc::is_available() {
             Some(CompositorChoice::Mango)
+        } else if wayfire::is_available() {
+            Some(CompositorChoice::Wayfire)
         } else if generic::is_available() {
             log::info!(
                 "No dedicated compositor detected; using the generic Wayland backend. \
-                 If you are on Hyprland or Niri, check that its environment variables are exported."
+                 If you are on Hyprland, Niri, or Wayfire, check that its environment variables are exported."
             );
             Some(CompositorChoice::Generic)
         } else {
@@ -106,7 +111,7 @@ impl ReadOnlyService for CompositorService {
     fn update(&mut self, event: Self::UpdateEvent) {
         match event {
             CompositorEvent::StateChanged(new_state) => {
-                self.state = *new_state;
+                self.state = new_state;
             }
             CompositorEvent::ActionPerformed => {}
         }
@@ -121,7 +126,7 @@ impl ReadOnlyService for CompositorService {
                 // - assumes detect_backend is cheap
                 if let Some(backend) = detect_backend() {
                     let empty_init = CompositorService {
-                        state: CompositorState::default(),
+                        state: Box::new(CompositorState::default()),
                         backend,
                     };
                     if output.send(ServiceEvent::Init(empty_init)).await.is_err() {
@@ -204,7 +209,8 @@ async fn execute_command(
         CompositorChoice::Hyprland => hyprland::execute_command(command).await,
         CompositorChoice::Niri => niri::execute_command(command).await,
         CompositorChoice::Mango => mangowc::execute_command(command).await,
-        CompositorChoice::Generic => generic::execute_command(command),
+        CompositorChoice::Wayfire => wayfire::execute_command(command).await,
+        CompositorChoice::Generic => generic::execute_command(command).await,
     }
     .map_err(|e| e.to_string())
 }

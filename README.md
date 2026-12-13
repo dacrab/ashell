@@ -25,8 +25,9 @@
 - Active Window (title, class, or initial title/class)
 - Workspaces with naming, color coding, and per-monitor visibility
 - System Information (CPU, RAM, Disk, IP address, Network speed, Temperature) with warn/alert thresholds
-- Keyboard Layout with custom labels (Hyprland/Niri/MangoWC)
+- Keyboard Layout with custom labels (Hyprland/Niri/MangoWC/Wayfire)
 - Keyboard Submap (Hyprland/MangoWC)
+- Keyboard Locks (Caps Lock, Num Lock, Scroll Lock)
 - System Tray with context menus
 - Clock with calendar, weather, timezone cycling, and format cycling (Tempo)
 - Privacy indicators (microphone, camera, and screenshare usage)
@@ -57,6 +58,8 @@
 
 Refer to the [Installation](https://malpenzibo.github.io/ashell/docs/installation)
 page for more details.
+
+ashell works on both `x86-64` and `aarch64` (ARM64) systems.
 
 ## ⚙️ Configuration
 

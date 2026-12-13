@@ -25,6 +25,7 @@ And lets you interact with these settings:
 - Change audio and microphone volume
 - Change audio output and input devices
 - Toggle network connection
+- Enter the Wi-Fi password NetworkManager or IWD asks for
 - Toggle VPN connection
 - Toggle airplane mode
 - Change brightness
@@ -65,6 +66,23 @@ logout_cmd = "loginctl kill-user $(whoami)"
 
 The `lock_cmd` parameter is optional. If not set, or set to an empty string, the lock button will not appear.
 
+On systems where the built-in executable is missing, ashell retries the same
+power action through `loginctl` once. This only applies while the command is
+still the default one shown above, and only when the shell reports the
+executable as not found (exit status 127):
+
+| Built-in default | Fallback |
+| ---------------- | -------- |
+| `shutdown now` | `loginctl poweroff` |
+| `systemctl suspend` | `loginctl suspend` |
+| `systemctl reboot` | `loginctl reboot` |
+
+Custom commands are always used verbatim, and other failures (permissions,
+inhibitor locks, unsupported sleep states) do not trigger the fallback. Set the
+`*_cmd` options explicitly when your system needs a different implementation.
+Hibernate has no built-in default, so on elogind set
+`hibernate_cmd = "loginctl hibernate"` if you want that button.
+
 The `hibernate_cmd` parameter is optional. If not set, or set to an empty string, the hibernate button will not appear.
 
 With the `audio_sinks_more_cmd` and `audio_sources_more_cmd`  
@@ -100,6 +118,85 @@ With the `remove_dnd_btn` option you can remove the do not disturb button.
 The button is only shown when the [Notifications](notifications.md) module is
 part of the bar layout, since do not disturb only applies while ashell is the
 notification daemon.
+
+## Airplane Mode
+
+Airplane mode is on when every Wi-Fi and Bluetooth radio is blocked through the
+kernel rfkill switches, in software or by a hardware switch, whoever blocked them.
+Turning it on soft-blocks all of them, like `rfkill block wlan` and
+`rfkill block bluetooth`; turning it off unblocks them. A radio blocked by a
+hardware switch stays off, and so does airplane mode, until the switch is
+released. Other radio types, such as mobile broadband, are left alone.
+
+Only the radios present count. On a machine without Bluetooth, turning Wi-Fi off
+also turns airplane mode on.
+
+It does not need NetworkManager or IWD: both follow the rfkill switches. Wi-Fi
+that was turned off in NetworkManager before airplane mode stays off after it.
+While airplane mode is on, the network indicator in the bar still shows an
+active wired connection.
+
+Changing the switches needs write access to `/dev/rfkill`: systemd grants it to
+the user of the active seat, on other systems add the user to the `rfkill`
+group. Without that access, or without Wi-Fi and Bluetooth rfkill switches,
+airplane mode turns the radios off through their own toggles instead: Wi-Fi in
+NetworkManager or IWD, Bluetooth in BlueZ. It is then on while both are off.
+The button is hidden only when there is neither a Wi-Fi device nor a Bluetooth
+adapter to turn off.
+
+## Wi-Fi Passwords
+
+When NetworkManager or IWD needs the password of a Wi-Fi network, for example
+because the password of a saved network changed, ashell asks for it in its
+password dialog. If the settings menu is open, the dialog shows in it and the
+menu stays open. If it is closed, it opens directly on the dialog, where it was
+last opened, and closes again once you confirm or cancel. Before the menu was
+ever opened, it opens on the first bar: at its left edge when the settings
+module is on the left of the bar, at its right edge otherwise. While the bar is
+hidden, ashell leaves the question to other agents.
+
+A menu that opens by itself does not take the keyboard: you may be typing in
+another application, and your text would end up in the password. Click or tap
+the password field to type in it; Escape works from then on too. In a menu
+you opened, the field takes the keyboard at once.
+
+The menu only asks the compositor for the keyboard on demand, so a compositor
+decides when to hand it over: those that give it on a click, like niri, never
+take it from the application you are typing in. A compositor that focuses such
+a menu as soon as it appears takes the keyboard then, but the password field
+is still not focused, so what you type does not reach it.
+
+Cancelling the dialog stops the connection attempt. So does closing a menu you
+opened without answering, with Escape, a click outside, the settings button or
+by opening another menu. Closing a menu that opened by itself leaves the
+question to the other agents running instead, since a click meant for another
+application closes it too: without one, NetworkManager or IWD gives up on the
+connection. If another network is waiting for a password, the menu then opens
+again with its dialog. A menu that goes away with its bar, when a
+monitor is unplugged for example, does not cancel anything: the dialog opens
+again on another bar.
+
+With NetworkManager, ashell is a secret agent, like the GNOME and KDE desktops.
+It answers only the passwords of WPA, WPA2 and WPA3 Personal networks, and only
+when NetworkManager allows asking. VPN, 802.1X enterprise and other secrets are
+left to the other agents running, such as nm-applet or the agent of a desktop.
+ashell stores no passwords: NetworkManager saves the one you type in the
+connection profile, unless the profile marks the password as owned by an agent
+or not to be saved, in which case NetworkManager asks again next time.
+NetworkManager accepts one ashell per user as an agent: a second ashell of the
+same user does not ask for passwords.
+
+With IWD, ashell asks when IWD has no passphrase for a network it joins, for
+example when the saved one was rejected the last time.
+
+Passwords are asked for only while the settings module is in the bar and
+`network_backend` is not `disabled`. To leave them all to another agent, such as
+nm-applet, turn the agent off:
+
+```toml
+[settings]
+wifi_password_agent = false
+```
 
 ## Share Wi-Fi
 
@@ -354,6 +451,31 @@ The default value is `Icon`.
 network_indicator_format = "IconAndPercentage"
 # or, to show the SSID next to the wifi icon:
 # network_indicator_format = "IconAndName"
+```
+
+### Network Backend
+
+With the `network_backend` option you can control which backend ashell uses for
+the network module.
+
+The default value is `auto`: ashell checks whether NetworkManager or IWD owns
+its D-Bus name and initializes the first one it finds. If neither service is
+present, ashell logs once and waits for one to appear instead of retrying every
+few seconds. If the service in use stops, the network indicator and menu are
+hidden until one is back. NetworkManager is preferred when both are available,
+which is also the case when NetworkManager uses IWD as its Wi-Fi backend.
+
+Set `network_backend = "disabled"` to disable the network service completely. This
+is useful on hosts that use systemd-networkd, dhcpcd or another tool, or when
+you manage networking elsewhere and do not want ashell to connect to the bus.
+With `disabled`, the network indicator and menu are not backed by a service, and
+ashell does not answer Wi-Fi password requests. The airplane mode button does not
+depend on it and stays available.
+
+```toml
+[settings]
+network_backend = "auto"  # default
+# network_backend = "disabled"
 ```
 
 ### Bluetooth Format

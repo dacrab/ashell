@@ -1,7 +1,7 @@
 use crate::app::Message;
-use crate::i18n::{TemperatureUnit, UnitSystem, unit_system};
 use crate::services::upower::PeripheralDeviceKind;
 use crate::theme::Space;
+use ashell_i18n::{TemperatureUnit, UnitSystem, unit_system};
 use hex_color::HexColor;
 use iced::futures::StreamExt;
 use iced::{Color, Subscription, futures::SinkExt, stream::channel, theme::palette};
@@ -22,6 +22,12 @@ use std::{collections::HashMap, error::Error, ops::Deref, path::Path};
 use tokio::time::sleep;
 
 pub const DEFAULT_CONFIG_FILE_PATH: &str = "~/.config/ashell/config.toml";
+
+/// Built-in power commands. The launcher only applies its `loginctl` fallback
+/// when a configured command still matches one of these defaults exactly.
+pub const DEFAULT_SHUTDOWN_CMD: &str = "shutdown now";
+pub const DEFAULT_SUSPEND_CMD: &str = "systemctl suspend";
+pub const DEFAULT_REBOOT_CMD: &str = "systemctl reboot";
 
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "lowercase")]
@@ -89,6 +95,7 @@ pub struct Config {
     pub appearance: Appearance,
     pub media_player: MediaPlayerModuleConfig,
     pub keyboard_layout: KeyboardLayoutModuleConfig,
+    pub keyboard_locks: KeyboardLocksModuleConfig,
     pub animations: AnimationsConfig,
     pub enable_esc_key: bool,
     pub osd: OsdConfig,
@@ -207,6 +214,22 @@ impl Default for WindowTitleConfig {
 #[serde(default)]
 pub struct KeyboardLayoutModuleConfig {
     pub labels: HashMap<String, String>,
+}
+
+#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LockVisibility {
+    Hidden,
+    #[default]
+    ActiveOnly,
+    AlwaysVisible,
+}
+
+#[derive(Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct KeyboardLocksModuleConfig {
+    pub caps_lock: LockVisibility,
+    pub num_lock: LockVisibility,
+    pub scroll_lock: LockVisibility,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -476,6 +499,7 @@ pub struct NotificationsModuleConfig {
     pub toast_limit: usize,
     pub toast_max_height: u32,
     pub history_limit: usize,
+    pub toast_timeout_bar: bool,
     pub blocklist: Vec<RegexCfg>,
 }
 impl Default for NotificationsModuleConfig {
@@ -491,6 +515,7 @@ impl Default for NotificationsModuleConfig {
             toast_limit: 5,
             toast_max_height: 150,
             history_limit: 200,
+            toast_timeout_bar: false,
             blocklist: vec![],
         }
     }
@@ -505,6 +530,17 @@ impl NotificationsModuleConfig {
                 self.history_limit
             );
             self.history_limit = clamped;
+        }
+
+        // A toast leaves with its notification, so the history keeps at least
+        // what the toasts show.
+        if self.history_limit < self.toast_limit {
+            let raised = self.toast_limit.min(1000);
+            warn!(
+                "notifications.history_limit ({}) below toast_limit ({}), raising it to {raised}",
+                self.history_limit, self.toast_limit
+            );
+            self.history_limit = raised;
         }
     }
 }
@@ -579,14 +615,6 @@ impl WindSpeedUnit {
             Self::Ms => "m/s",
         }
     }
-
-    pub fn api_param(self) -> &'static str {
-        match self {
-            Self::Kmh => "kmh",
-            Self::Mph => "mph",
-            Self::Ms => "ms",
-        }
-    }
 }
 
 #[derive(Deserialize, Default, Clone, Debug, PartialEq, Eq)]
@@ -603,20 +631,6 @@ pub enum WeatherLocation {
     Current,
     City(String),
     Coordinates(f32, f32),
-}
-
-impl std::hash::Hash for WeatherLocation {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        std::mem::discriminant(self).hash(state);
-        match self {
-            WeatherLocation::Current => {}
-            WeatherLocation::City(city) => city.hash(state),
-            WeatherLocation::Coordinates(lat, lon) => {
-                lat.to_bits().hash(state);
-                lon.to_bits().hash(state);
-            }
-        }
-    }
 }
 
 impl Default for TempoModuleConfig {
@@ -662,6 +676,14 @@ pub enum SettingsFormat {
     IconAndPercentageAndTime,
 }
 
+#[derive(Deserialize, Copy, Clone, Default, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum NetworkBackend {
+    #[default]
+    Auto,
+    Disabled,
+}
+
 #[derive(Deserialize, Clone, Default, PartialEq, Eq, Debug)]
 pub enum PeripheralIndicators {
     #[default]
@@ -691,6 +713,8 @@ pub struct SettingsModuleConfig {
     pub audio_indicator_format: SettingsFormat,
     pub microphone_indicator_format: SettingsFormat,
     pub network_indicator_format: SettingsFormat,
+    pub network_backend: NetworkBackend,
+    pub wifi_password_agent: bool,
     pub bluetooth_indicator_format: SettingsFormat,
     pub brightness_indicator_format: SettingsFormat,
     #[serde(default, deserialize_with = "empty_string_as_none")]
@@ -721,10 +745,10 @@ impl Default for SettingsModuleConfig {
     fn default() -> Self {
         Self {
             lock_cmd: Default::default(),
-            shutdown_cmd: "shutdown now".to_string(),
-            suspend_cmd: "systemctl suspend".to_string(),
+            shutdown_cmd: DEFAULT_SHUTDOWN_CMD.to_string(),
+            suspend_cmd: DEFAULT_SUSPEND_CMD.to_string(),
             hibernate_cmd: Default::default(),
-            reboot_cmd: "systemctl reboot".to_string(),
+            reboot_cmd: DEFAULT_REBOOT_CMD.to_string(),
             logout_cmd: "loginctl kill-user $(whoami)".to_string(),
             battery_format: SettingsFormat::IconAndPercentage,
             battery_hide_when_full: false,
@@ -737,6 +761,8 @@ impl Default for SettingsModuleConfig {
             audio_indicator_format: SettingsFormat::Icon,
             microphone_indicator_format: SettingsFormat::Icon,
             network_indicator_format: SettingsFormat::Icon,
+            network_backend: NetworkBackend::Auto,
+            wifi_password_agent: true,
             bluetooth_indicator_format: SettingsFormat::Icon,
             brightness_indicator_format: SettingsFormat::Icon,
             audio_sinks_more_cmd: Default::default(),
@@ -803,6 +829,8 @@ pub enum MediaPlayerFormat {
     #[serde(alias = "IconAndTitle")]
     #[default]
     IconAndText,
+    Cover,
+    CoverAndText,
 }
 
 #[derive(Deserialize, Copy, Clone, PartialEq, Eq, Debug)]
@@ -1288,6 +1316,56 @@ pub enum ColorRef {
     Palette(PaletteColor),
 }
 
+impl ColorRef {
+    pub fn color(&self, theme: &iced::Theme) -> Color {
+        let palette = theme.extended_palette();
+        let pick =
+            |shade: &Shade, base: palette::Pair, weak: palette::Pair, strong: palette::Pair| {
+                match shade {
+                    Shade::Base => base.color,
+                    Shade::Weak => weak.color,
+                    Shade::Strong => strong.color,
+                }
+            };
+
+        match self {
+            ColorRef::Hex(hex) => hex_to_color(*hex),
+            ColorRef::Palette(color) => match color {
+                PaletteColor::Background(level) => {
+                    let background = &palette.background;
+                    match level {
+                        None => background.base.color,
+                        Some(BackgroundLevel::Weakest) => background.weakest.color,
+                        Some(BackgroundLevel::Weaker) => background.weaker.color,
+                        Some(BackgroundLevel::Weak) => background.weak.color,
+                        Some(BackgroundLevel::Neutral) => background.neutral.color,
+                        Some(BackgroundLevel::Strong) => background.strong.color,
+                        Some(BackgroundLevel::Stronger) => background.stronger.color,
+                        Some(BackgroundLevel::Strongest) => background.strongest.color,
+                    }
+                }
+                PaletteColor::Primary(shade) => {
+                    let p = &palette.primary;
+                    pick(shade, p.base, p.weak, p.strong)
+                }
+                PaletteColor::Success(shade) => {
+                    let p = &palette.success;
+                    pick(shade, p.base, p.weak, p.strong)
+                }
+                PaletteColor::Warning(shade) => {
+                    let p = &palette.warning;
+                    pick(shade, p.base, p.weak, p.strong)
+                }
+                PaletteColor::Danger(shade) => {
+                    let p = &palette.danger;
+                    pick(shade, p.base, p.weak, p.strong)
+                }
+                PaletteColor::Text => theme.palette().text,
+            },
+        }
+    }
+}
+
 impl<'de> Deserialize<'de> for ColorRef {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = String::deserialize(deserializer)?;
@@ -1329,19 +1407,6 @@ impl Border {
     }
 }
 
-/// How a module's elements are wrapped in islands.
-#[derive(Deserialize, Default, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum Grouping {
-    /// One island around all of the module's elements.
-    #[default]
-    Combined,
-    /// One island per element.
-    Individual,
-    /// No island.
-    None,
-}
-
 #[derive(Deserialize, Copy, Clone, PartialEq, Eq, Debug)]
 #[serde(rename_all = "lowercase")]
 pub enum FontSizeScale {
@@ -1361,7 +1426,6 @@ pub struct ModuleDefaultStyle {
     pub padding: Option<BarPadding>,
     pub border: Option<Border>,
     pub background: Option<ColorRef>,
-    pub grouping: Option<Grouping>,
 }
 
 /// `appearance.modules.group`: the style of the islands of module groups.
@@ -1381,7 +1445,6 @@ pub struct ModuleStyle {
     pub padding: Option<BarPadding>,
     pub border: Option<Border>,
     pub background: Option<ColorRef>,
-    pub grouping: Option<Grouping>,
     pub spacing: Option<MarginSize>,
     pub text_color: Option<ColorRef>,
     pub font_size: Option<FontSizeScale>,
@@ -1814,9 +1877,11 @@ pub enum ModuleName {
     Updates,
     Workspaces,
     WindowTitle,
+    Minimap,
     SystemInfo,
     KeyboardLayout,
     KeyboardSubmap,
+    KeyboardLocks,
     Tray,
     Tempo,
     Privacy,
@@ -1828,10 +1893,11 @@ pub enum ModuleName {
 
 /// Each builtin module's layout name and its snake_case name, used for its
 /// settings section and its `[appearance.modules]` key.
-const BUILTIN_MODULES: [(&str, &str, ModuleName); 12] = [
+const BUILTIN_MODULES: [(&str, &str, ModuleName); 14] = [
     ("Updates", "updates", ModuleName::Updates),
     ("Workspaces", "workspaces", ModuleName::Workspaces),
     ("WindowTitle", "window_title", ModuleName::WindowTitle),
+    ("Minimap", "minimap", ModuleName::Minimap),
     ("SystemInfo", "system_info", ModuleName::SystemInfo),
     (
         "KeyboardLayout",
@@ -1843,6 +1909,7 @@ const BUILTIN_MODULES: [(&str, &str, ModuleName); 12] = [
         "keyboard_submap",
         ModuleName::KeyboardSubmap,
     ),
+    ("KeyboardLocks", "keyboard_locks", ModuleName::KeyboardLocks),
     ("Tray", "tray", ModuleName::Tray),
     ("Notifications", "notifications", ModuleName::Notifications),
     ("Tempo", "tempo", ModuleName::Tempo),
@@ -1936,16 +2003,22 @@ pub struct Modules {
     pub right: Vec<ModuleDef>,
 }
 
+impl ModuleDef {
+    pub fn contains(&self, target: &ModuleName) -> bool {
+        match self {
+            ModuleDef::Single(m) => m == target,
+            ModuleDef::Group(ms) => ms.contains(target),
+        }
+    }
+}
+
 impl Modules {
     pub fn contains(&self, target: &ModuleName) -> bool {
         self.left
             .iter()
             .chain(&self.center)
             .chain(&self.right)
-            .any(|def| match def {
-                ModuleDef::Single(m) => m == target,
-                ModuleDef::Group(ms) => ms.contains(target),
-            })
+            .any(|def| def.contains(target))
     }
 }
 
@@ -2118,9 +2191,11 @@ pub fn read_logging_config(path: Option<&PathBuf>) -> LoggingConfig {
 
     match toml::from_str::<LoggingConfigWrapper>(&content) {
         Ok(wrapper) => wrapper.logging,
-        Err(e) => {
+        Err(_) => {
+            // read_config reports the full parse error; this is only a hint,
+            // and a syntax error in the file also lands here.
             eprintln!(
-                "ashell: warning: cannot read the [logging] section of {}, using the default logging setup:\n{e}",
+                "ashell: warning: cannot read the logging configuration from {}, using the default logging setup",
                 config_path.display()
             );
             LoggingConfig::default()
@@ -2188,30 +2263,32 @@ pub fn read_config(path: &Path) -> Result<Config, Box<dyn Error + Send>> {
 
     info!("Decoding config file {path:?}");
 
-    let de =
-        toml::Deserializer::parse(&content).map_err(|e| Box::new(e) as Box<dyn Error + Send>)?;
-    let mut unknown_fields = Vec::new();
-    let res = serde_ignored::deserialize(de, |path| {
-        unknown_fields.push(path.to_string());
-    });
+    parse_config(&content).map_err(|e| {
+        // Both syntax and type/value errors end up here, so report them in one
+        // place instead of only covering the serde_ignored match.
+        let msg = format!("Failed to parse config file {}: {e}", path.display());
+        warn!("{msg}");
+        eprintln!("ashell: error: {msg}");
+        Box::new(e) as Box<dyn Error + Send>
+    })
+}
 
-    match res {
-        Ok(config) => {
-            for field in &unknown_fields {
-                let msg = format!("Unknown configuration field ignored: {field}");
-                warn!("{msg}");
-                eprintln!("ashell: warning: {msg}");
-            }
-            info!("Config file loaded successfully");
-            let mut config: Config = config;
-            config.validate();
-            Ok(config)
-        }
-        Err(e) => {
-            warn!("Failed to parse config file: {e}");
-            Err(Box::new(e))
-        }
+fn parse_config(content: &str) -> Result<Config, toml::de::Error> {
+    let de = toml::Deserializer::parse(content)?;
+    let mut unknown_fields = Vec::new();
+    let mut config: Config = serde_ignored::deserialize(de, |path| {
+        unknown_fields.push(path.to_string());
+    })?;
+
+    for field in &unknown_fields {
+        let msg = format!("Unknown configuration field ignored: {field}");
+        warn!("{msg}");
+        eprintln!("ashell: warning: {msg}");
     }
+
+    info!("Config file loaded successfully");
+    config.validate();
+    Ok(config)
 }
 
 enum Event {
@@ -2382,6 +2459,21 @@ mod tests {
     }
 
     #[test]
+    fn network_backend_defaults_to_auto_and_parses_disabled() {
+        assert_eq!(
+            parse("").unwrap().settings.network_backend,
+            NetworkBackend::Auto
+        );
+        assert_eq!(
+            parse("[settings]\nnetwork_backend = \"disabled\"")
+                .unwrap()
+                .settings
+                .network_backend,
+            NetworkBackend::Disabled
+        );
+    }
+
+    #[test]
     fn parses_issue_example() {
         let modules = parse(
             r##"
@@ -2393,7 +2485,6 @@ mod tests {
             padding = "none"
             border = { width = 1, color = "background.strong" }
             background = "background"
-            grouping = "combined"
 
             [appearance.modules.group]
             radius = "md"
@@ -2403,7 +2494,6 @@ mod tests {
             spacing = "xs"
 
             [appearance.modules.system_info]
-            grouping = "individual"
             spacing = "xs"
             radius = "md"
             border = { width = 1, color = "#414868" }
@@ -2420,7 +2510,6 @@ mod tests {
         .appearance
         .modules;
 
-        assert_eq!(modules.default.grouping, Some(Grouping::Combined));
         assert_eq!(
             modules.default.background,
             Some(ColorRef::Palette(PaletteColor::Background(None)))
@@ -2435,7 +2524,6 @@ mod tests {
         );
 
         let system_info = modules.overrides[&ModuleName::SystemInfo];
-        assert_eq!(system_info.grouping, Some(Grouping::Individual));
         assert_eq!(
             system_info.border.unwrap().color,
             ColorRef::Hex(HexColor::rgb(0x41, 0x48, 0x68))
@@ -2523,8 +2611,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_unknown_grouping_and_font_size() {
-        assert!(parse("[appearance.modules.default]\ngrouping = \"all\"").is_err());
+    fn rejects_unknown_font_size() {
         assert!(parse("[appearance.modules.tray]\nfont_size = \"huge\"").is_err());
     }
 
@@ -2579,9 +2666,6 @@ mod tests {
             [appearance.modules.default]
             font_size = "sm"
             spacing = "xs"
-
-            [appearance.modules.group]
-            grouping = "none"
             "#,
         );
         assert_eq!(
@@ -2589,8 +2673,14 @@ mod tests {
             [
                 "appearance.modules.default.font_size",
                 "appearance.modules.default.spacing",
-                "appearance.modules.group.grouping",
             ]
         );
+    }
+
+    #[test]
+    fn syntax_error_is_a_parse_error() {
+        assert!(parse_config("position = \"unterminated").is_err());
+        assert!(parse_config("[bar").is_err());
+        assert!(parse_config("position = 5").is_err());
     }
 }

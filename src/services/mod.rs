@@ -1,10 +1,12 @@
 use iced::{Subscription, Task};
 
+pub mod airplane;
 pub mod audio;
 pub mod bluetooth;
 pub mod brightness;
 pub mod compositor;
 pub mod idle_inhibitor;
+pub mod keyboard_locks;
 pub mod logind;
 pub mod mpris;
 pub mod network;

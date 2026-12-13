@@ -7,6 +7,8 @@ on:
     paths:
       - "website/**"
       - "docs/**"
+      - "experimental/website/**"
+      - "CHANGELOG.md"
       - ".github/workflows/gh-pages-deploy.yml"
 
 permissions:
@@ -63,8 +65,9 @@ jobs:
         working-directory: .
 
       - name: Install Zola
-        run: curl -sSfL https://github.com/getzola/zola/releases/download/v0.23.6/zola-v0.23.6-x86_64-unknown-linux-gnu.tar.gz | sudo tar -xz -C /usr/local/bin
-        working-directory: .
+        uses: taiki-e/install-action@v2
+        with:
+          tool: zola
 
       # Absolute: Zola looks for what it compiled (style.css, for
       # get_url's cachebust) under --root joined with --output-dir.

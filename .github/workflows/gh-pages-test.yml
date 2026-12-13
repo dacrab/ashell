@@ -3,6 +3,9 @@ name: Website CI
 on:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test-deploy:
     name: Test Docusaurus build
@@ -44,8 +47,9 @@ jobs:
         working-directory: .
 
       - name: Install Zola
-        run: curl -sSfL https://github.com/getzola/zola/releases/download/v0.23.6/zola-v0.23.6-x86_64-unknown-linux-gnu.tar.gz | sudo tar -xz -C /usr/local/bin
-        working-directory: .
+        uses: taiki-e/install-action@v2
+        with:
+          tool: zola
 
       # As the deploy builds it, into the website's build.
       - name: Build experimental site

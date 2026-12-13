@@ -29,5 +29,5 @@ fmt:
 check:
 	cargo fmt --all -- --check
 	cargo check --workspace
-	cargo clippy --workspace -- -D warnings
+	cargo clippy --workspace --all-features -- -D warnings
 	cargo test --workspace --all-features

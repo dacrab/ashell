@@ -9,6 +9,12 @@ Release:        @@RELEASE@@%{?dist}
 License:        GPL-3.0-or-later
 URL:            https://github.com/MalpenZibo/ashell
 Source0:        %{name}-%{version}.tar.gz
+Requires:       libxkbcommon
+Requires:       libwayland-client
+Requires:       pipewire-libs
+Requires:       pulseaudio-libs
+Requires:       systemd-libs
+Requires:       dbus
 
 %description
 %{summary}

@@ -8,7 +8,7 @@ ashell uses GitHub Actions for continuous integration. All workflow files are in
 
 **Runner**: `ubuntu-24.04`
 
-**Steps** (all skipped unless the change touches `src/`, `crates/`, `assets/`, `build.rs`, `Cargo.toml`, `Cargo.lock` or the workflow file, detected with `dorny/paths-filter`; Cargo builds are cached with `Swatinem/rust-cache`):
+**Steps** (all skipped unless the change touches `src/`, `crates/`, `assets/`, `build.rs`, `Cargo.toml`, `Cargo.lock`, `i18n/` or `i18n.toml`, or the workflow file, detected with `dorny/paths-filter`; Cargo builds are cached with `Swatinem/rust-cache`):
 
 1. **Install dependencies**: All system libraries needed for compilation
    ```bash
@@ -23,7 +23,7 @@ ashell uses GitHub Actions for continuous integration. All workflow files are in
 3. **Clippy lint**: `cargo clippy --workspace --all-features --locked -- -D warnings`
    - Zero warnings policy. All clippy warnings are treated as errors.
 
-4. **Tests**: `cargo test --workspace --all-features --locked`
+4. **Tests**: `cargo test --workspace --all-features`
    - Runs the unit tests of the root crate and of `ashell-services`.
 
 5. **Build**: `cargo build --locked`
@@ -57,12 +57,6 @@ Dependabot is configured to:
 |----------|---------|---------|
 | `ci.yml` | Push to main / PR | Format, lint, build |
 | `nix-ci.yml` | Push to main / PR | Nix flake validation |
-| `release.yml` | Manual dispatch (or triggered by `pre-release.yml`) | Build release artifacts |
-| `pre-release.yml` | Release published | Update CHANGELOG, Cargo version and website docs version, then trigger `release.yml` |
-| `generate-installers.yml` | Called by release | Build .deb/.rpm packages and test that they install |
 | `gh-pages-deploy.yml` | Push to main | Deploy website |
 | `gh-pages-test.yml` | PR | Test website build |
-| `update-arch-package.yml` | Called by release (post-announce) | Placeholder for AUR package updates (currently only echoes a message) |
-| `release-drafter.yml` | Push to main / PR | Auto-draft release notes, auto-label PRs |
-| `remove-manifest-assets.yml` | Called by release (post-announce) | Clean up dist manifests |
-| `copr-build.yml` | Push to main / manual dispatch | Build an SRPM and trigger the Fedora Copr build |
+| `copr-build.yml` | Push to main / manual dispatch | Build a release binary, submit an SRPM to Copr for `fedora-44-x86_64` only, and watch the Copr build |

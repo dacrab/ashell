@@ -38,32 +38,6 @@ strip = true
 opt-level = 3
 panic = "abort"
 
-# The profile that 'dist' will build with
-[profile.dist]
-inherits = "release"
-
-[package.metadata.nfpm]
-provides = ["ashell"]
-
-[package.metadata.nfpm.overrides.deb]
-depends = [
-  "libxkbcommon0",
-  "libwayland-client0",
-  "libpipewire-0.3-0t64",
-  "libpulse0",
-  "libudev1",
-  "dbus",
-]
-[package.metadata.nfpm.overrides.rpm]
-depends = [
-  "libxkbcommon",
-  "libwayland-client",
-  "pipewire-libs",
-  "pulseaudio-libs",
-  "systemd-libs",
-  "dbus",
-]
-
 [dependencies]
 ashell-i18n = { path = "crates/ashell-i18n" }
 ashell-services = { path = "crates/ashell-services", features = [
@@ -143,7 +117,7 @@ qrcode = { version = "0.14", default-features = false }
 # renderer honors alpha on Wayland (upstream hardcodes Xrgb8888, which
 # makes translucent backgrounds render opaque). Pinned to a branch off
 # v0.4.8 to match the release iced_tiny_skia 0.14 depends on.
-softbuffer = { git = "https://github.com/MalpenZibo/softbuffer", branch = "wayland-argb" }
+softbuffer = { git = "https://github.com/MalpenZibo/softbuffer", rev = "8791db4844f58036bd25934f8133e11c31877933" }
 
 [build-dependencies]
 allsorts = "0.17"

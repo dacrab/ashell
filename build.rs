@@ -40,6 +40,8 @@ pub fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed={source}");
     println!("cargo:rerun-if-changed={input}");
     println!("cargo:rerun-if-changed={input_mono}");
+    // The embedded GIT_HASH depends on HEAD, which no package file above covers.
+    println!("cargo:rerun-if-changed=.git/HEAD");
 
     let output = "target/generated/SymbolsNerdFont-Regular-Subset.ttf";
     let output_mono = "target/generated/SymbolsNerdFontMono-Regular-Subset.ttf";
@@ -51,10 +53,10 @@ pub fn main() -> Result<(), Box<dyn Error>> {
         // find start of \u{XXXX}
         let start = cap.0 + 3;
         let rest = &content[start..];
-        if let Some(end) = rest.find('}') {
-            let hex = &rest[..end];
-            unicodes.push(hex.to_string());
-        }
+        let end = rest
+            .find('}')
+            .ok_or_else(|| format!("unterminated \\u{{ escape in {source}"))?;
+        unicodes.push(rest[..end].to_string());
     }
     let unicodes: Vec<String> = unicodes
         .into_iter()
@@ -91,17 +93,20 @@ fn subset_text(input: &str, text: &str, output_path: &str) -> Result<(), Box<dyn
         variation: None,
         extra_data: (),
     };
-    glyphs.insert(0, Some(notdef));
+    glyphs.insert(0, notdef);
 
-    let mut glyphs: Vec<RawGlyph<()>> = glyphs.into_iter().flatten().collect();
     glyphs.sort_by_key(|a| a.glyph_index);
     let mut glyph_ids = glyphs
         .iter()
         .map(|glyph| glyph.glyph_index)
         .collect::<Vec<_>>();
     glyph_ids.dedup();
-    if glyph_ids.is_empty() {
-        return Err("no glyphs left in font".to_string().into());
+    // .notdef (glyph 0) is always inserted above, so an empty result shows
+    // up as [0] alone rather than an empty list.
+    if glyph_ids.len() == 1 && glyph_ids[0] == 0 {
+        return Err("no glyphs left in font (no requested chars found)"
+            .to_string()
+            .into());
     }
 
     println!("Number of glyphs in new font: {}", glyph_ids.len());
@@ -131,17 +136,30 @@ fn subset_text(input: &str, text: &str, output_path: &str) -> Result<(), Box<dyn
 fn chars_to_glyphs<F: FontTableProvider>(
     font_provider: &F,
     text: &str,
-) -> Result<Vec<Option<RawGlyph<()>>>, Box<dyn Error>> {
+) -> Result<Vec<RawGlyph<()>>, Box<dyn Error>> {
     let cmap_data = font_provider.read_table_data(tag::CMAP)?;
     let cmap = ReadScope::new(&cmap_data).read::<Cmap>()?;
     let (_, cmap_subtable) = read_cmap_subtable(&cmap)?.ok_or(Into::<Box<dyn Error>>::into(
         "no suitable cmap sub-table found".to_string(),
     ))?;
 
-    let glyphs = text
-        .chars()
-        .map(|ch| map(&cmap_subtable, ch, None))
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut glyphs = Vec::new();
+    let mut missing = Vec::new();
+    for ch in text.chars() {
+        match map(&cmap_subtable, ch, None)? {
+            Some(glyph) => glyphs.push(glyph),
+            None => missing.push(ch),
+        }
+    }
+    // U+C0000..=U+C0010 are ashell's custom icons (AshellCustomIcon-Regular.otf),
+    // intentionally absent from the Nerd Font cmaps and not subsetted here.
+    let missing: Vec<char> = missing
+        .into_iter()
+        .filter(|ch| !('\u{c0000}'..='\u{c0010}').contains(ch))
+        .collect();
+    if !missing.is_empty() {
+        return Err(format!("chars missing from the font cmap: {missing:?}").into());
+    }
 
     Ok(glyphs)
 }

@@ -15,6 +15,8 @@ on:
       - "build.rs"
       - "Cargo.toml"
       - "Cargo.lock"
+      - "i18n/**"
+      - "i18n.toml"
       - ".rpm/**"
       - ".github/workflows/copr-build.yml"
 
@@ -69,7 +71,7 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Build release binary
-        run: cargo build --release
+        run: cargo build --release --locked
 
       - name: Prepare source archive
         run: |
@@ -95,7 +97,19 @@ jobs:
 
       - name: Trigger Copr build
         if: env.COPR_CONFIG != ''
-        run: copr-cli build killcrb/ashell "${{ steps.srpm.outputs.path }}"
+        id: copr
+        run: |
+          output=$(copr-cli build --nowait --chroot fedora-44-x86_64 killcrb/ashell "${{ steps.srpm.outputs.path }}")
+          echo "$output"
+          build_id=$(printf '%s\n' "$output" | sed -n 's/^Created builds\?: //p' | awk '{print $1}')
+          test -n "$build_id" || { echo "could not parse Copr build id from copr-cli output" >&2; exit 1; }
+          echo "build_id=${build_id}" >> "$GITHUB_OUTPUT"
+
+      # watch-build exits non-zero when the Copr build fails or is canceled,
+      # so a failed Copr build fails this job instead of passing silently.
+      - name: Watch Copr build
+        if: env.COPR_CONFIG != ''
+        run: copr-cli watch-build "${{ steps.copr.outputs.build_id }}"
 
       - name: List builds
         if: env.COPR_CONFIG != ''

@@ -37,6 +37,8 @@ jobs:
               - 'Cargo.lock'
               - 'flake.nix'
               - 'flake.lock'
+              - 'i18n/**'
+              - 'i18n.toml'
               - '.github/workflows/nix-ci.yml'
 
       - uses: nixbuild/nix-quick-install-action@v35

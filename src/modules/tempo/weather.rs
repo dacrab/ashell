@@ -5,7 +5,6 @@ use iced::{
     Border, Degrees, Element, Length, Padding, Rotation, Theme,
     alignment::{Horizontal, Vertical},
     core::svg::Handle,
-    mouse::Interaction,
     widget::{Column, MouseArea, Row, Svg, column, container, row, svg, text},
 };
 

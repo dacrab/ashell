@@ -1,4 +1,5 @@
 use crate::{
+    components::collapsible,
     components::divider,
     components::icons::{StaticIcon, icon},
     components::scrollable,

@@ -19,7 +19,6 @@ use ashell_i18n::t;
 use iced::{
     Element, Length, Padding, Subscription, SurfaceId, Task, Theme,
     alignment::{Horizontal, Vertical},
-    mouse::Interaction,
     widget::{Column, MouseArea, Row, column, container, row, text},
 };
 use zbus::OwnedObjectPath;

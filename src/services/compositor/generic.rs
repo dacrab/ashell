@@ -74,7 +74,7 @@ fn event_loop(tx: broadcast::Sender<ServiceEvent<CompositorService>>) -> Result<
     }
 }
 
-pub fn execute_command(cmd: CompositorCommand) -> Result<()> {
+pub async fn execute_command(cmd: CompositorCommand) -> Result<()> {
     match cmd {
         CompositorCommand::FocusWorkspace(id) => {
             activate_workspace(|handles| handles.iter().find(|h| h.numeric_id == id).cloned())

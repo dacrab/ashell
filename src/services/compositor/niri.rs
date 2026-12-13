@@ -21,7 +21,7 @@ use tokio::{
 };
 
 pub async fn execute_command(cmd: CompositorCommand) -> Result<()> {
-    let mut stream = connect()?;
+    let mut stream = connect().await?;
 
     let action = match cmd {
         CompositorCommand::FocusWorkspace(id) => match u64::try_from(id) {
@@ -66,7 +66,7 @@ pub fn is_available() -> bool {
 
 pub async fn run_listener(tx: &broadcast::Sender<ServiceEvent<CompositorService>>) -> Result<()> {
     // 1. Init
-    let mut stream = connect()?;
+    let mut stream = connect().await?;
 
     // 2. Send the EventStream request
     let request_json = serde_json::to_string(&Request::EventStream)? + "\n";
@@ -190,7 +190,7 @@ async fn send_request(stream: &mut UnixStream, request: Request) -> Result<Respo
 }
 
 async fn app_window_id(pid: Option<u32>, apps: &[String], title: Option<&str>) -> Result<u64> {
-    let mut stream = connect()?;
+    let mut stream = connect().await?;
 
     let Response::Windows(windows) = send_request(&mut stream, Request::Windows).await? else {
         return Err(anyhow!("Unexpected reply to a Niri windows request"));

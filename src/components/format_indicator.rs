@@ -3,7 +3,7 @@ use crate::{
 };
 use iced::{
     Alignment, Element, Theme,
-    mouse::ScrollDelta,
+    mouse::{Interaction, ScrollDelta},
     widget::{MouseArea, Text, container, row},
 };
 

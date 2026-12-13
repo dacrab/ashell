@@ -30,15 +30,19 @@ pub struct Update {
 }
 
 async fn check_update_now(check_cmd: &str) -> Vec<Update> {
-    let check_update_cmd = process::Command::new("bash")
-        .arg("-c")
-        .arg(check_cmd)
-        .stdout(Stdio::piped())
-        .output()
-        .await;
+    let check_update_cmd = tokio::time::timeout(
+        Duration::from_secs(60),
+        process::Command::new("bash")
+            .arg("-c")
+            .arg(check_cmd)
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await;
 
     match check_update_cmd {
-        Ok(check_update_cmd) => {
+        Ok(Ok(check_update_cmd)) => {
             let cmd_output = String::from_utf8_lossy(&check_update_cmd.stdout);
             let mut new_updates: Vec<Update> = Vec::new();
             for update in cmd_output.split('\n') {
@@ -59,8 +63,12 @@ async fn check_update_now(check_cmd: &str) -> Vec<Update> {
 
             new_updates
         }
-        Err(e) => {
+        Ok(Err(e)) => {
             error!("Error: {e:?}");
+            vec![]
+        }
+        Err(_) => {
+            error!("Error: update check timed out after 60s");
             vec![]
         }
     }

@@ -30,7 +30,8 @@ use itertools::Itertools;
 use log::{debug, error};
 use serde::Serialize;
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque, hash_map::DefaultHasher},
+    hash::{Hash, Hasher},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -1186,6 +1187,9 @@ impl Notifications {
 
             let clear_msg = Message::ClearGroup(app_name.clone());
             let toggle_msg = Message::ToggleGroup(app_name.clone());
+            let mut hasher = DefaultHasher::new();
+            app_name.hash(&mut hasher);
+            let group_key = hasher.finish();
 
             let header = row!(
                 app_icon,
@@ -1224,6 +1228,7 @@ impl Notifications {
                         .push(self.group_item(first, !is_expanded))
                         .push(
                             collapsible(is_expanded, rest_items)
+                                .key(group_key)
                                 .open_padding_top(space.xxs)
                                 .animated(animated),
                         ),

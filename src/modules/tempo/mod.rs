@@ -27,24 +27,6 @@ use ashell_i18n::{chrono_locale, unit_system};
 
 pub use self::weather::weather_icon;
 
-/// Specifiers whose output changes at least once per second, so a format
-/// containing any of them has to be refreshed every second.
-const SECOND_SPECIFIERS: [&str; 15] = [
-    "%S",  // seconds
-    "%T",  // %H:%M:%S
-    "%X",  // locale time representation, with seconds
-    "%r",  // 12-hour clock time, with seconds
-    "%c",  // locale date and time, with seconds
-    "%+",  // ISO 8601 / RFC 3339, with seconds
-    "%s",  // seconds since epoch
-    "%f",  // nanoseconds, also covers ".%f"
-    "%.f", // nanoseconds, left aligned
-    "%3f", // milliseconds
-    "%6f", // microseconds
-    "%9f", // nanoseconds
-    "%.3f", "%.6f", "%.9f", // the left aligned fractional variants
-];
-
 /// Weather times in the menu, picked to match
 /// the clock's hour cycle. Hourly forecast entries always fall on the hour,
 /// so the 12-hour variant drops the minutes there.
@@ -123,32 +105,26 @@ fn hour_unit(locale: Locale) -> Option<String> {
     unit.chars().all(char::is_alphabetic).then_some(unit)
 }
 
-fn shows_seconds(format: &str) -> bool {
-    let mut rest = format;
-
-    while let Some(percent) = rest.find('%') {
-        let after = &rest[percent + 1..];
-
-        // `%%` is a literal percent sign, not the start of a specifier.
-        if let Some(literal) = after.strip_prefix('%') {
-            rest = literal;
-            continue;
-        }
-
-        // skip padding flags
-        let specifier = after.trim_start_matches(['-', '_', '0']);
-
-        if SECOND_SPECIFIERS
-            .iter()
-            .any(|candidate| specifier.starts_with(&candidate[1..]))
-        {
-            return true;
-        }
-
-        rest = specifier;
-    }
-
-    false
+/// Whether `format` can change at least once per second.
+fn shows_seconds(format: &str, locale: Locale) -> bool {
+    StrftimeItems::new_with_locale(format, locale).any(|item| {
+        matches!(
+            item,
+            Item::Numeric(
+                Numeric::Second | Numeric::Timestamp | Numeric::Nanosecond,
+                _
+            ) | Item::Fixed(
+                Fixed::Nanosecond
+                        | Fixed::Nanosecond3
+                        | Fixed::Nanosecond6
+                        | Fixed::Nanosecond9
+                        | Fixed::RFC3339
+                        // `%3f`/`%6f`/`%9f` are internal; the only other internal
+                        // fixed item, `%#z`, getting an extra tick is harmless.
+                        | Fixed::Internal(_)
+            )
+        )
+    })
 }
 
 /// Local wall-clock minute, so a system time zone change also triggers a redraw.
@@ -430,12 +406,8 @@ impl Tempo {
     }
 
     /// The date and time in the timezone list, in the clock's order and hour cycle.
-    fn timezone_list_format(&self) -> String {
-        format!(
-            "{} {}",
-            self.menu_date_formats().day_month,
-            self.weather_time_format()
-        )
+    fn timezone_list_format(&self, formats: &DateFormats) -> String {
+        format!("{} {}", formats.day_month, self.weather_time_format())
     }
 
     pub fn update(&mut self, message: Message) -> Action {
@@ -566,10 +538,11 @@ impl Tempo {
 
     pub fn menu_view<'a>(&'a self) -> Element<'a, Message> {
         let space = use_theme(|t| t.space);
+        let formats = self.menu_date_formats();
         container(
             Row::with_capacity(2)
-                .push(self.calendar())
-                .push(self.weather())
+                .push(self.calendar(&formats))
+                .push(self.weather(&formats))
                 .spacing(space.lg),
         )
         .max_width(MenuSize::XLarge)
@@ -577,7 +550,7 @@ impl Tempo {
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        let shows_seconds = shows_seconds(self.current_format());
+        let shows_seconds = shows_seconds(self.current_format(), chrono_locale());
 
         let time_sub = Subscription::run_with(shows_seconds, |&shows_seconds| {
             channel(
@@ -657,6 +630,18 @@ mod tests {
         assert_eq!(am_pm_placement("%r", Locale::ja_JP), before(""));
         assert_eq!(am_pm_placement("%r", Locale::ko_KR), before(" "));
         assert_eq!(am_pm_placement("%r", Locale::zh_CN), before(" "));
+    }
+
+    #[test]
+    fn second_specifiers_refresh_every_second() {
+        for format in [
+            "%S", "%T", "%X", "%r", "%c", "%+", "%s", "%f", "%.f", "%3f", "%6f", "%9f", "%-S",
+        ] {
+            assert!(shows_seconds(format, Locale::en_US), "{format}");
+        }
+        for format in ["%H:%M", "%R", "%Y-%m-%d", "%%S", "%%T", "literal"] {
+            assert!(!shows_seconds(format, Locale::en_US), "{format}");
+        }
     }
 
     #[test]

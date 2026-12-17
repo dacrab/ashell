@@ -465,12 +465,9 @@ impl Patch {
                 if replace(&mut access_point.strength, *strength) == *strength {
                     return false;
                 }
-                let path = access_point.path.clone();
-                let ssid = access_point.ssid.clone();
-
                 for known in &mut data.known_connections {
                     if let KnownConnection::AccessPoint(known) = known
-                        && known.path == path
+                        && known.path == access_point.path
                     {
                         known.strength = *strength;
                     }
@@ -479,7 +476,9 @@ impl Patch {
                     data.active_connections
                         .iter_mut()
                         .find_map(|connection| match connection {
-                            ActiveConnectionInfo::WiFi { name, strength, .. } if *name == ssid => {
+                            ActiveConnectionInfo::WiFi { name, strength, .. }
+                                if *name == access_point.ssid =>
+                            {
                                 Some(strength)
                             }
                             _ => None,
@@ -490,11 +489,19 @@ impl Patch {
 
                 sort_access_points(&mut data.wireless_access_points);
                 // Stable: the VPNs keep their order after the access points
-                data.known_connections.sort_by_key(|known| match known {
-                    KnownConnection::AccessPoint(ap) => {
-                        (0, Reverse(ap.strength), Some(ap.ssid.clone()))
+                data.known_connections.sort_by(|a, b| match (a, b) {
+                    (KnownConnection::AccessPoint(a), KnownConnection::AccessPoint(b)) => {
+                        Reverse(a.strength)
+                            .cmp(&Reverse(b.strength))
+                            .then_with(|| a.ssid.cmp(&b.ssid))
                     }
-                    KnownConnection::Vpn(_) => (1, Reverse(0), None),
+                    (KnownConnection::AccessPoint(_), KnownConnection::Vpn(_)) => {
+                        std::cmp::Ordering::Less
+                    }
+                    (KnownConnection::Vpn(_), KnownConnection::AccessPoint(_)) => {
+                        std::cmp::Ordering::Greater
+                    }
+                    (KnownConnection::Vpn(_), KnownConnection::Vpn(_)) => std::cmp::Ordering::Equal,
                 });
                 true
             }

@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::env;
 use std::os::unix::net::UnixStream as StdUnixStream;
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -255,7 +255,7 @@ pub async fn run_listener(tx: &broadcast::Sender<ServiceEvent<CompositorService>
     // Publish a snapshot up front; a transient failure must not kill the
     // listener and leave the bar empty until the next event.
     match fetch_full_state().await {
-        Ok(state) => send_state(tx, &state),
+        Ok(state) => send_state(tx, state),
         Err(e) => log::warn!("Wayfire initial state refresh failed: {e}"),
     }
 
@@ -286,7 +286,7 @@ pub async fn run_listener(tx: &broadcast::Sender<ServiceEvent<CompositorService>
         ) {}
 
         match fetch_full_state().await {
-            Ok(state) => send_state(tx, &state),
+            Ok(state) => send_state(tx, state),
             Err(e) => log::warn!("Wayfire state refresh failed: {e}"),
         }
     }
@@ -317,9 +317,9 @@ pub async fn execute_command(cmd: CompositorCommand) -> Result<()> {
     }
 }
 
-fn send_state(tx: &broadcast::Sender<ServiceEvent<CompositorService>>, state: &CompositorState) {
+fn send_state(tx: &broadcast::Sender<ServiceEvent<CompositorService>>, state: CompositorState) {
     let _ = tx.send(ServiceEvent::Update(CompositorEvent::StateChanged(
-        Box::new(state.clone()),
+        Arc::new(state),
     )));
 }
 

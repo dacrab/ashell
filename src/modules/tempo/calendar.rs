@@ -18,7 +18,7 @@ use crate::{
 };
 use ashell_i18n::chrono_locale;
 
-use super::{Message, Tempo};
+use super::{DateFormats, Message, Tempo};
 
 impl Tempo {
     pub(super) fn time_str(
@@ -83,15 +83,18 @@ impl Tempo {
             .unwrap_or_else(|| self.date.date_naive())
     }
 
-    pub(super) fn calendar<'a>(&'a self) -> Element<'a, Message> {
-        use_theme(|theme| self.calendar_with_theme(theme))
+    pub(super) fn calendar<'a>(&'a self, formats: &DateFormats) -> Element<'a, Message> {
+        use_theme(|theme| self.calendar_with_theme(theme, formats))
     }
 
-    fn calendar_with_theme<'a>(&'a self, theme: &AshellTheme) -> Element<'a, Message> {
+    fn calendar_with_theme<'a>(
+        &'a self,
+        theme: &AshellTheme,
+        formats: &DateFormats,
+    ) -> Element<'a, Message> {
         let locale = chrono_locale();
-        let selected_date = self
-            .selected_date
-            .unwrap_or(self.naive_date(self.current_timezone_index));
+        let today = self.naive_date(self.current_timezone_index);
+        let selected_date = self.selected_date.unwrap_or(today);
 
         let current_month = selected_date.month0();
         let first_day_month = selected_date.with_day0(0).unwrap_or_default();
@@ -167,14 +170,13 @@ impl Tempo {
                                 .map(|_| {
                                     let day = current;
                                     current = current.succ_opt().unwrap_or(current);
+                                    let is_today = day == today;
 
                                     styled_button(Element::from(
                                         text(day.format_localized("%-d", locale).to_string())
                                             .align_x(Horizontal::Center)
                                             .color_maybe({
-                                                if day
-                                                    == self.naive_date(self.current_timezone_index)
-                                                {
+                                                if is_today {
                                                     Some(theme.palette.success)
                                                 } else if day == selected_date {
                                                     Some(theme.palette.primary)
@@ -185,13 +187,11 @@ impl Tempo {
                                                 }
                                             }),
                                     ))
-                                    .on_press_maybe(
-                                        if day != self.naive_date(self.current_timezone_index) {
-                                            Some(Message::ChangeSelectDate(Some(day)))
-                                        } else {
-                                            None
-                                        },
-                                    )
+                                    .on_press_maybe(if !is_today {
+                                        Some(Message::ChangeSelectDate(Some(day)))
+                                    } else {
+                                        None
+                                    })
                                     .size(ButtonSize::Small)
                                     .width(Length::Fill)
                                     .into()
@@ -207,7 +207,7 @@ impl Tempo {
         ]
         .spacing(theme.space.md);
 
-        let timezone_format = self.timezone_list_format();
+        let timezone_format = self.timezone_list_format(formats);
         let timezones = Column::with_children(
             self.config
                 .timezones
@@ -251,7 +251,7 @@ impl Tempo {
                         .size(theme.font_size.sm),
                     text(
                         self.date
-                            .format_localized(&self.menu_date_formats().header, locale)
+                            .format_localized(&formats.header, locale)
                             .to_string()
                     )
                     .size(theme.font_size.lg),

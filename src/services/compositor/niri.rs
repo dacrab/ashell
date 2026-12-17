@@ -13,6 +13,7 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     env,
     os::unix::net::UnixStream as StdUnixStream,
+    sync::Arc,
 };
 use tokio::{
     io::{AsyncWriteExt, BufReader},
@@ -127,7 +128,7 @@ pub async fn run_listener(tx: &broadcast::Sender<ServiceEvent<CompositorService>
 
         // Emit Update
         let _ = tx.send(ServiceEvent::Update(CompositorEvent::StateChanged(
-            Box::new(state),
+            Arc::new(state),
         )));
     }
 

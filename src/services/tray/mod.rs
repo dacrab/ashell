@@ -154,7 +154,7 @@ async fn current_icon_from_proxy(item_proxy: &StatusNotifierItemProxy<'_>) -> Op
     // host cannot resolve the name.
     if let Some(name) = item_proxy.icon_name().await.ok()
         && !name.is_empty()
-        && let Some(icon) = icon_from_name(&name, &icon_theme_path(item_proxy).await)
+        && let Some(icon) = icon_from_proxy_name(item_proxy, &name).await
     {
         return Some(icon);
     }
@@ -168,9 +168,15 @@ async fn current_icon_from_proxy(item_proxy: &StatusNotifierItemProxy<'_>) -> Op
 
 /// An absolute `IconName` path first, then the item's `IconThemePath`, then
 /// the icon theme.
-fn icon_from_name(name: &str, theme_path: &str) -> Option<TrayIcon> {
-    xdg_icons::get_icon_from_file(Path::new(name))
-        .or_else(|| xdg_icons::get_icon_from_theme_path(theme_path, name))
+async fn icon_from_proxy_name(
+    item_proxy: &StatusNotifierItemProxy<'_>,
+    name: &str,
+) -> Option<TrayIcon> {
+    if let Some(icon) = xdg_icons::get_icon_from_file(Path::new(name)) {
+        return Some(icon);
+    }
+    let theme_path = icon_theme_path(item_proxy).await;
+    xdg_icons::get_icon_from_theme_path(&theme_path, name)
         .or_else(|| xdg_icons::get_icon_from_name(name))
 }
 
@@ -189,11 +195,21 @@ async fn current_attention_icon_from_proxy(
     }
     if let Some(name) = item_proxy.attention_icon_name().await.ok()
         && !name.is_empty()
-        && let Some(icon) = icon_from_name(&name, &icon_theme_path(item_proxy).await)
+        && let Some(icon) = icon_from_proxy_name(item_proxy, &name).await
     {
         return Some(icon);
     }
     None
+}
+
+fn properties_changed_any(signal: &zbus::fdo::PropertiesChanged, names: &[&str]) -> bool {
+    let Ok(args) = signal.args() else {
+        return false;
+    };
+    args.changed_properties()
+        .keys()
+        .chain(args.invalidated_properties().iter())
+        .any(|name| names.contains(name))
 }
 
 /// Runs `read` once per burst of `triggers`, and keeps draining them meanwhile:
@@ -357,7 +373,19 @@ impl StatusNotifierItem {
         if let Some(properties) = &properties
             && let Ok(properties_changed) = properties.receive_properties_changed().await
         {
-            icon_triggers.push(properties_changed.map(|_| ()).boxed());
+            icon_triggers.push(
+                properties_changed
+                    .filter_map(|signal| {
+                        future::ready(
+                            properties_changed_any(
+                                &signal,
+                                &["IconName", "IconPixmap", "IconThemePath"],
+                            )
+                            .then_some(()),
+                        )
+                    })
+                    .boxed(),
+            );
         }
         if let Ok(new_icon) = self.item_proxy.receive_new_icon().await {
             icon_triggers.push(new_icon.map(|_| ()).boxed());
@@ -393,7 +421,23 @@ impl StatusNotifierItem {
         if let Some(properties) = &properties
             && let Ok(properties_changed) = properties.receive_properties_changed().await
         {
-            attention_triggers.push(properties_changed.map(|_| ()).boxed());
+            attention_triggers.push(
+                properties_changed
+                    .filter_map(|signal| {
+                        future::ready(
+                            properties_changed_any(
+                                &signal,
+                                &[
+                                    "AttentionIconName",
+                                    "AttentionIconPixmap",
+                                    "AttentionIconThemePath",
+                                ],
+                            )
+                            .then_some(()),
+                        )
+                    })
+                    .boxed(),
+            );
         }
         if let Ok(new_attention_icon) = self.item_proxy.receive_new_attention_icon().await {
             attention_triggers.push(new_attention_icon.map(|_| ()).boxed());

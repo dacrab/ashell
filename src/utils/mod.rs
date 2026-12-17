@@ -32,11 +32,16 @@ pub fn format_duration(duration: &Duration) -> String {
 }
 
 pub fn truncate_text(value: &str, max_length: u32) -> String {
+    let max_length = max_length as usize;
+    if value.len() <= max_length {
+        return value.to_string();
+    }
+
     let graphemes = value.graphemes(true).collect::<Vec<&str>>();
     let length = graphemes.len();
 
-    if length > max_length as usize {
-        let split = max_length as usize / 2;
+    if length > max_length {
+        let split = max_length / 2;
         let first_part = graphemes[..split].concat();
         let last_part = graphemes[length - split..].concat();
         format!("{first_part}...{last_part}")
@@ -54,4 +59,16 @@ pub fn bytes_to_gib(bytes: u64) -> f32 {
 }
 pub fn bytes_to_gb(bytes: u64) -> f32 {
     bytes as f32 / 1_000_000_000_f32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::truncate_text;
+
+    #[test]
+    fn truncate_text_keeps_short_strings_and_truncates_graphemes() {
+        assert_eq!(truncate_text("hello", 10), "hello");
+        assert_eq!(truncate_text("0123456789", 6), "012...789");
+        assert_eq!(truncate_text("ééééé", 4), "éé...éé");
+    }
 }

@@ -171,19 +171,20 @@ pub enum CompositorChoice {
     Wayfire,
 }
 
+use std::sync::Arc;
+
 #[derive(Debug, Clone)]
 pub struct CompositorService {
-    /// State is boxed so `ServiceEvent<CompositorService>` stays small —
-    /// otherwise `Message` enums embedding it trip clippy's
-    /// `large_enum_variant` lint.
-    pub state: Box<CompositorState>,
+    /// Shared so `ServiceEvent<CompositorService>` stays small and subscribers
+    /// don't deep-clone the state.
+    pub state: Arc<CompositorState>,
     pub backend: CompositorChoice,
 }
 
 #[derive(Debug, Clone)]
 pub enum CompositorEvent {
     ActionPerformed, // for now a noop to respond to commands
-    StateChanged(Box<CompositorState>),
+    StateChanged(Arc<CompositorState>),
     // We can add specific events if needed, but a full state sync is safer for workspaces
 }
 

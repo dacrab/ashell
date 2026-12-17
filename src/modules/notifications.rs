@@ -307,6 +307,8 @@ pub struct Notifications {
     handle: Option<NotificationsHandle>,
     /// The daemon's latest snapshot, newest first.
     notifications: Arc<[Arc<Notification>]>,
+    /// The same notifications ordered by app name for the grouped view.
+    sorted: Vec<Arc<Notification>>,
     icons: HashMap<(u32, u64), XdgIcon>,
     expanded_groups: HashSet<String>,
     toasts: VecDeque<u32>,
@@ -324,6 +326,7 @@ impl Notifications {
             config,
             handle: None,
             notifications: Arc::new([]),
+            sorted: Vec::new(),
             icons: HashMap::new(),
             expanded_groups: HashSet::new(),
             toasts: VecDeque::new(),
@@ -558,6 +561,8 @@ impl Notifications {
             })
             .collect();
         self.notifications = data.notifications;
+        self.sorted = self.notifications.to_vec();
+        self.sorted.sort_by(|a, b| a.app_name.cmp(&b.app_name));
 
         if shown {
             Action::Show(Task::batch(tasks))
@@ -1136,12 +1141,7 @@ impl Notifications {
             .spacing(space.sm)
             .padding(Padding::default().right(space.md).left(space.xs));
 
-        for (_app_name, group) in &self
-            .notifications
-            .iter()
-            .sorted_by(|a, b| a.app_name.cmp(&b.app_name))
-            .chunk_by(|n| n.app_name.clone())
-        {
+        for (_app_name, group) in &self.sorted.iter().chunk_by(|n| n.app_name.as_str()) {
             let mut iter = group.peekable();
             let Some(first) = iter.next() else {
                 continue;

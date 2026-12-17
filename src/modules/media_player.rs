@@ -187,6 +187,8 @@ pub struct MediaPlayer {
     /// from the same stale value; [`Remote`] applies each step optimistically and
     /// falls back to the received value once the interaction stops.
     volumes: HashMap<String, Remote<f64>>,
+    /// Bar text for the active player, rebuilt when the player or config changes.
+    indicator: String,
 }
 
 impl MediaPlayer {
@@ -197,6 +199,7 @@ impl MediaPlayer {
             bars: Vec::new(),
             last_active: None,
             volumes: HashMap::new(),
+            indicator: String::new(),
         }
     }
 
@@ -266,6 +269,21 @@ impl MediaPlayer {
         }
     }
 
+    fn refresh_indicator(&mut self) {
+        let indicator = self.active_player().map_or_else(String::new, |player| {
+            let value = Self::format_metadata_fields(
+                player.metadata.as_ref(),
+                &self.config.indicator_fields,
+            );
+            if value.is_empty() {
+                t!("media-player-no-title")
+            } else {
+                truncate_text(&value, self.config.max_text_length)
+            }
+        });
+        self.indicator = indicator;
+    }
+
     /// `menu_visualizer` only draws inside the menu, so it must not keep cava
     /// running — and re-rendering every bar surface — while the menu is closed.
     fn visualizer_enabled(&self, menu_open: bool) -> bool {
@@ -306,6 +324,7 @@ impl MediaPlayer {
                 ServiceEvent::Init(s) => {
                     self.service = Some(s);
                     self.refresh_last_active();
+                    self.refresh_indicator();
                     self.sync_volumes();
                     Action::None
                 }
@@ -314,6 +333,7 @@ impl MediaPlayer {
                         service.update(d);
                     }
                     self.refresh_last_active();
+                    self.refresh_indicator();
                     self.sync_volumes();
                     if !self.is_playing() {
                         self.bars.clear();
@@ -324,6 +344,7 @@ impl MediaPlayer {
             },
             Message::ConfigReloaded(c) => {
                 self.config = c;
+                self.refresh_indicator();
                 Action::None
             }
             Message::Bars(bars) => {
@@ -578,16 +599,6 @@ impl MediaPlayer {
         })
     }
 
-    fn indicator_text(&self, d: &MprisPlayerData) -> String {
-        let value =
-            Self::format_metadata_fields(d.metadata.as_ref(), &self.config.indicator_fields);
-        if value.is_empty() {
-            t!("media-player-no-title")
-        } else {
-            truncate_text(&value, self.config.max_text_length)
-        }
-    }
-
     pub fn view(&'_ self) -> Option<Element<'_, Message>> {
         let (space, radius, spacing, label_size, icon_size, palette) = use_theme(|theme| {
             (
@@ -627,7 +638,7 @@ impl MediaPlayer {
             };
             let label = || {
                 container(
-                    text(self.indicator_text(player))
+                    text(self.indicator.as_str())
                         .wrapping(text::Wrapping::None)
                         .size(label_size),
                 )

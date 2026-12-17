@@ -247,11 +247,11 @@ pub fn theme_icon_path(icon_name: &str) -> Option<PathBuf> {
 }
 
 fn lookup_in_theme(icon_name: &str) -> Option<PathBuf> {
-    let base_lookup = lookup(icon_name).with_cache();
+    let base_lookup = lookup(icon_name);
 
     match icon_theme() {
         Some(theme) => base_lookup.with_theme(theme).find().or_else(|| {
-            let fallback_lookup = lookup(icon_name).with_cache();
+            let fallback_lookup = lookup(icon_name);
             fallback_lookup.find()
         }),
         None => base_lookup.find(),
@@ -333,12 +333,23 @@ fn prefix_match_icon(icon_name: &str) -> Option<Cow<'static, str>> {
         return Some(Cow::Borrowed(&exact.name));
     }
 
-    let mut candidates: Vec<_> = SYSTEM_ICON_ENTRIES.iter().collect();
-    for (idx, ch) in normalized.chars().enumerate() {
-        candidates.retain(|entry| entry.normalized().chars().nth(idx) == Some(ch));
+    let normalized_len = normalized.chars().count();
+    let mut candidates: Vec<_> = SYSTEM_ICON_ENTRIES
+        .iter()
+        .map(|entry| {
+            let matched = normalized
+                .chars()
+                .zip(entry.normalized().chars())
+                .take_while(|(a, b)| a == b)
+                .count();
+            (entry, matched)
+        })
+        .collect();
+    for len in 1..=normalized_len {
+        candidates.retain(|(_, matched)| *matched >= len);
 
         if candidates.len() == 1 {
-            return Some(Cow::Borrowed(&candidates[0].name));
+            return Some(Cow::Borrowed(&candidates[0].0.name));
         }
 
         if candidates.is_empty() {
@@ -346,7 +357,9 @@ fn prefix_match_icon(icon_name: &str) -> Option<Cow<'static, str>> {
         }
     }
 
-    candidates.first().map(|entry| Cow::Borrowed(&*entry.name))
+    candidates
+        .first()
+        .map(|(entry, _)| Cow::Borrowed(&*entry.name))
 }
 
 fn find_desktop_icon(icon_name: &str) -> Option<PathBuf> {

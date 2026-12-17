@@ -313,73 +313,77 @@ impl TrayModule {
         });
         let button_style = std::sync::Arc::new(button_style);
 
-        self.service
-            .as_ref()
-            .filter(|s| s.data.iter().any(|item| self.is_visible(item)))
-            .map(|service| {
-                Into::<Element<_>>::into(
-                    Row::with_children(
-                        service
-                            .data
-                            .iter()
-                            .filter(|item| self.is_visible(item))
-                            .map(|item| {
-                                let name = item.name.to_owned();
-                                let button_style = button_style.clone();
-                                let active_icon = if item.status == ItemStatus::NeedsAttention {
-                                    item.attention_icon.as_ref().or(item.icon.as_ref())
-                                } else {
-                                    item.icon.as_ref()
-                                };
-                                let icon_content: Element<'_, Message> = match active_icon {
-                                    Some(TrayIcon::Image(handle)) => Image::new(handle.clone())
-                                        .height(Length::Fixed(size - 2.0))
-                                        .into(),
-                                    Some(TrayIcon::Svg { handle, symbolic }) => {
-                                        let svg = Svg::new(handle.clone())
-                                            .height(Length::Fixed(size + 2.))
-                                            .width(Length::Fixed(size + 2.))
-                                            .content_fit(iced::ContentFit::Cover);
-                                        // Symbolic icons ship a fixed dark fill and
-                                        // expect the host to recolor them.
-                                        if *symbolic {
-                                            svg.style(|t: &iced::Theme, _| svg::Style {
-                                                color: Some(t.palette().text),
-                                            })
-                                            .into()
-                                        } else {
-                                            svg.into()
-                                        }
-                                    }
-                                    _ => icon(StaticIcon::Point).size(point_size).into(),
-                                };
-                                let open_app = Message::Activate(name.clone());
-                                let toggle_menu = move |r| Message::ToggleMenu(name.clone(), id, r);
+        self.service.as_ref().and_then(|service| {
+            let visible: Vec<_> = service
+                .data
+                .iter()
+                .filter(|item| self.is_visible(item))
+                .collect();
+            if visible.is_empty() {
+                return None;
+            }
 
-                                let mut btn = position_button(icon_content);
-                                btn = match &self.right_click {
-                                    _ if !item.has_menu() => btn
-                                        .on_press(open_app.clone())
-                                        .on_right_press(open_app.clone()),
-                                    None => btn.on_press_with_position(toggle_menu.clone()),
-                                    Some(TrayClickAction::Open) => btn
-                                        .on_press_with_position(toggle_menu.clone())
-                                        .on_right_press(open_app.clone()),
-                                    Some(TrayClickAction::Menu) => btn
-                                        .on_press(open_app.clone())
-                                        .on_right_press_with_position(toggle_menu.clone()),
-                                };
-                                btn.padding(space.xxs)
-                                    .style(move |t, s| button_style(t, s))
-                                    .into()
-                            })
-                            .collect::<Vec<_>>(),
-                    )
-                    .padding([2.0, 0.])
-                    .spacing(spacing)
-                    .align_y(Alignment::Center),
+            Some(Into::<Element<_>>::into(
+                Row::with_children(
+                    visible
+                        .into_iter()
+                        .map(|item| {
+                            let name = item.name.to_owned();
+                            let button_style = button_style.clone();
+                            let active_icon = if item.status == ItemStatus::NeedsAttention {
+                                item.attention_icon.as_ref().or(item.icon.as_ref())
+                            } else {
+                                item.icon.as_ref()
+                            };
+                            let icon_content: Element<'_, Message> = match active_icon {
+                                Some(TrayIcon::Image(handle)) => Image::new(handle.clone())
+                                    .height(Length::Fixed(size - 2.0))
+                                    .into(),
+                                Some(TrayIcon::Svg { handle, symbolic }) => {
+                                    let svg = Svg::new(handle.clone())
+                                        .height(Length::Fixed(size + 2.))
+                                        .width(Length::Fixed(size + 2.))
+                                        .content_fit(iced::ContentFit::Cover);
+                                    // Symbolic icons ship a fixed dark fill and
+                                    // expect the host to recolor them.
+                                    if *symbolic {
+                                        svg.style(|t: &iced::Theme, _| svg::Style {
+                                            color: Some(t.palette().text),
+                                        })
+                                        .into()
+                                    } else {
+                                        svg.into()
+                                    }
+                                }
+                                _ => icon(StaticIcon::Point).size(point_size).into(),
+                            };
+                            let open_app = Message::Activate(name.clone());
+                            let toggle_menu = move |r| Message::ToggleMenu(name.clone(), id, r);
+
+                            let mut btn = position_button(icon_content);
+                            btn = match &self.right_click {
+                                _ if !item.has_menu() => btn
+                                    .on_press(open_app.clone())
+                                    .on_right_press(open_app.clone()),
+                                None => btn.on_press_with_position(toggle_menu.clone()),
+                                Some(TrayClickAction::Open) => btn
+                                    .on_press_with_position(toggle_menu.clone())
+                                    .on_right_press(open_app.clone()),
+                                Some(TrayClickAction::Menu) => btn
+                                    .on_press(open_app.clone())
+                                    .on_right_press_with_position(toggle_menu.clone()),
+                            };
+                            btn.padding(space.xxs)
+                                .style(move |t, s| button_style(t, s))
+                                .into()
+                        })
+                        .collect::<Vec<_>>(),
                 )
-            })
+                .padding([2.0, 0.])
+                .spacing(spacing)
+                .align_y(Alignment::Center),
+            ))
+        })
     }
 
     pub fn menu_view<'a>(&'a self, name: &'a str) -> Element<'a, Message> {

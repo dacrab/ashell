@@ -72,6 +72,23 @@ async fn is_lua_config() -> bool {
 /// Works on all Hyprland versions but is broken on 0.55+ with Lua config.
 async fn dispatch_hyprlang(cmd: CompositorCommand) -> Result<()> {
     match cmd {
+        CompositorCommand::FocusAppWindow { pid, apps, title } => {
+            let selector = app_window_selector(pid, &apps, title.as_deref()).await?;
+            tokio::task::spawn_blocking(move || -> Result<()> {
+                Dispatch::call(DispatchType::Custom("focuswindow", &selector))?;
+                Ok(())
+            })
+            .await
+            .map_err(|e| anyhow!("hyprctl task failed: {e}"))?
+        }
+        cmd => tokio::task::spawn_blocking(move || dispatch_hyprlang_blocking(cmd))
+            .await
+            .map_err(|e| anyhow!("hyprctl task failed: {e}"))?,
+    }
+}
+
+fn dispatch_hyprlang_blocking(cmd: CompositorCommand) -> Result<()> {
+    match cmd {
         CompositorCommand::FocusWorkspace(id) => {
             Dispatch::call(DispatchType::Workspace(WorkspaceIdentifierWithSpecial::Id(
                 id,
@@ -94,9 +111,8 @@ async fn dispatch_hyprlang(cmd: CompositorCommand) -> Result<()> {
         CompositorCommand::CustomDispatch(dispatcher, args) => {
             Dispatch::call(DispatchType::Custom(&dispatcher, &args))?;
         }
-        CompositorCommand::FocusAppWindow { pid, apps, title } => {
-            let selector = app_window_selector(pid, &apps, title.as_deref()).await?;
-            Dispatch::call(DispatchType::Custom("focuswindow", &selector))?;
+        CompositorCommand::FocusAppWindow { .. } => {
+            unreachable!("handled asynchronously in dispatch_hyprlang")
         }
     }
     Ok(())
@@ -224,12 +240,12 @@ pub async fn run_listener(tx: &broadcast::Sender<ServiceEvent<CompositorService>
 
     // Initial fetch
     {
-        let state_guard = internal_state.read().await;
+        let submap = internal_state.read().await.submap.clone();
 
-        match fetch_full_state(&state_guard) {
+        match fetch_full_state_blocking(submap).await {
             Ok(state) => {
                 let _ = tx.send(ServiceEvent::Update(CompositorEvent::StateChanged(
-                    Box::new(state),
+                    Arc::new(state),
                 )));
             }
             Err(e) => {
@@ -309,11 +325,11 @@ pub async fn run_listener(tx: &broadcast::Sender<ServiceEvent<CompositorService>
                 if !dirty.swap(false, Ordering::SeqCst) {
                     continue;
                 }
-                let state_guard = internal_state.read().await;
-                match fetch_full_state(&state_guard) {
+                let submap = internal_state.read().await.submap.clone();
+                match fetch_full_state_blocking(submap).await {
                     Ok(state) => {
                         let _ = tx.send(ServiceEvent::Update(CompositorEvent::StateChanged(
-                            Box::new(state),
+                            Arc::new(state),
                         )));
                     }
                     Err(e) => log::debug!("Failed to refresh Hyprland state: {e}"),
@@ -330,7 +346,13 @@ pub async fn run_listener(tx: &broadcast::Sender<ServiceEvent<CompositorService>
     result
 }
 
-fn fetch_full_state(internal_state: &HyprInternalState) -> Result<CompositorState> {
+async fn fetch_full_state_blocking(submap: String) -> Result<CompositorState> {
+    tokio::task::spawn_blocking(move || fetch_full_state(&submap))
+        .await
+        .map_err(|e| anyhow!("hyprctl task failed: {e}"))?
+}
+
+fn fetch_full_state(submap: &str) -> Result<CompositorState> {
     let collect_classes = super::should_collect_window_classes();
 
     // 0.57 special/named workspaces have no id, so key by name.
@@ -415,10 +437,10 @@ fn fetch_full_state(internal_state: &HyprInternalState) -> Result<CompositorStat
         active_window,
         windows: Vec::new(),
         keyboard_layout,
-        submap: if internal_state.submap.is_empty() {
+        submap: if submap.is_empty() {
             None
         } else {
-            Some(internal_state.submap.clone())
+            Some(submap.to_owned())
         },
     })
 }

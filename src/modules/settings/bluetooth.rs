@@ -194,17 +194,18 @@ impl BluetoothSettings {
             && service.state != BluetoothState::Unavailable
         {
             // Get connected devices names
-            let connected_devices: Vec<_> = service
-                .devices
-                .iter()
-                .filter(|d| d.connected)
-                .map(|d| d.name.clone())
-                .collect();
-
-            let device_name = match connected_devices.len() {
-                0 => None,
-                1 => Some(connected_devices[0].clone()),
-                n => Some(t!("settings-bluetooth-connected-count", count = n)),
+            let mut connected = service.devices.iter().filter(|d| d.connected);
+            let first = connected.next();
+            let device_name = match first {
+                None => None,
+                Some(first) => {
+                    let count = 1 + connected.count();
+                    if count == 1 {
+                        Some(first.name.clone())
+                    } else {
+                        Some(t!("settings-bluetooth-connected-count", count = count))
+                    }
+                }
             };
 
             Some((

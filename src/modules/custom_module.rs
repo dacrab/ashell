@@ -30,6 +30,8 @@ use tokio::{
 pub struct Custom {
     pub config: CustomModuleDef,
     data: CustomListenData,
+    matched_icon: Option<String>,
+    show_alert: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -90,10 +92,14 @@ impl<Message> Program<Message> for AlertIndicator {
 
 impl Custom {
     pub fn new(config: CustomModuleDef) -> Self {
-        Self {
+        let mut custom = Self {
             config,
             data: CustomListenData::default(),
-        }
+            matched_icon: None,
+            show_alert: false,
+        };
+        custom.refresh_matches();
+        custom
     }
 
     /// Builds the module for a reloaded config. The `listen_cmd` subscription is
@@ -107,7 +113,28 @@ impl Custom {
             .map(|prev| prev.data)
             .unwrap_or_default();
 
-        Self { config, data }
+        let mut custom = Self {
+            config,
+            data,
+            matched_icon: None,
+            show_alert: false,
+        };
+        custom.refresh_matches();
+        custom
+    }
+
+    fn refresh_matches(&mut self) {
+        self.matched_icon = self.config.icons.as_ref().and_then(|icons| {
+            icons
+                .iter()
+                .find(|(re, _)| re.is_match(&self.data.alt))
+                .map(|(_, icon)| icon.clone())
+        });
+        self.show_alert = self
+            .config
+            .alert
+            .as_ref()
+            .is_some_and(|re| re.is_match(&self.data.alt));
     }
 
     pub fn module_type(&self) -> crate::config::CustomModuleType {
@@ -131,11 +158,7 @@ impl Custom {
                         .icon
                         .as_deref()
                         .is_some_and(|icon| !icon.is_empty())
-                    || self
-                        .config
-                        .icons
-                        .as_ref()
-                        .is_some_and(|icons| icons.keys().any(|re| re.is_match(&self.data.alt)))
+                    || self.matched_icon.is_some()
             }
         }
     }
@@ -181,6 +204,7 @@ impl Custom {
                 let had_tooltip = self.tooltip().is_some();
                 let was_visible = self.is_visible();
                 self.data = data;
+                self.refresh_matches();
                 if (had_tooltip && self.tooltip().is_none()) || (was_visible && !self.is_visible())
                 {
                     Action::CloseAllTooltipMenus
@@ -213,37 +237,27 @@ impl Custom {
                 .as_ref()
                 .and_then(|text_content| {
                     if !text_content.is_empty() {
-                        Some(text(text_content.clone()).size(font_size).into())
+                        Some(text(text_content.as_str()).size(font_size).into())
                     } else {
                         None
                     }
                 })
                 .unwrap_or_else(|| Space::new().width(Length::Shrink).into()),
             crate::config::CustomModuleType::Button => {
-                let mut icon_element = self.config.icon.as_ref().map_or_else(
-                    || icon(StaticIcon::None),
-                    |text| icon(DynamicIcon(text.clone())),
+                let icon_element = self.matched_icon.as_deref().map_or_else(
+                    || {
+                        self.config.icon.as_ref().map_or_else(
+                            || icon(StaticIcon::None),
+                            |text| icon(DynamicIcon(text.clone())),
+                        )
+                    },
+                    |icon_str| icon(DynamicIcon(icon_str.to_owned())),
                 );
-
-                if let Some(icons_map) = &self.config.icons {
-                    for (re, icon_str) in icons_map {
-                        if re.is_match(&self.data.alt) {
-                            icon_element = icon(DynamicIcon(icon_str.clone()));
-                            break; // Use the first match
-                        }
-                    }
-                }
 
                 // Wrap the icon in a container to apply padding
                 let padded_icon_container = container(icon_element.size(font_size)).padding([0, 1]);
 
-                let show_alert = self
-                    .config
-                    .alert
-                    .as_ref()
-                    .is_some_and(|re| re.is_match(&self.data.alt));
-
-                let icon_with_alert = if show_alert {
+                let icon_with_alert = if self.show_alert {
                     let alert_canvas = canvas(AlertIndicator)
                         .width(Length::Fixed(space.xs)) // Size of the dot
                         .height(Length::Fixed(space.xs));
@@ -265,7 +279,7 @@ impl Custom {
 
                 let maybe_text_element = self.data.text.as_ref().and_then(|text_content| {
                     if !text_content.is_empty() {
-                        Some(text(text_content.clone()).size(font_size))
+                        Some(text(text_content.as_str()).size(font_size))
                     } else {
                         None
                     }

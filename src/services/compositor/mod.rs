@@ -17,6 +17,7 @@ pub use self::types::{
 use crate::services::{ReadOnlyService, Service, ServiceEvent};
 use iced::futures::SinkExt;
 use iced::{Subscription, Task, stream::channel};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use std::{any::TypeId, ops::Deref, sync::Mutex, sync::OnceLock};
@@ -33,12 +34,12 @@ static BACKEND: OnceLock<Option<CompositorChoice>> = OnceLock::new();
 static COLLECT_WINDOW_CLASSES: AtomicBool = AtomicBool::new(false);
 
 /// Latest state forwarded to subscribers, replayed to late/lagged ones.
-static LATEST_STATE: OnceLock<Mutex<Option<Box<CompositorState>>>> = OnceLock::new();
+static LATEST_STATE: OnceLock<Mutex<Option<Arc<CompositorState>>>> = OnceLock::new();
 
 /// Peer-controlled lines (Niri/Mango event streams) above this are refused.
 pub(crate) const MAX_LINE_LEN: usize = 16 * 1024 * 1024;
 
-fn lock_latest_state() -> std::sync::MutexGuard<'static, Option<Box<CompositorState>>> {
+fn lock_latest_state() -> std::sync::MutexGuard<'static, Option<Arc<CompositorState>>> {
     LATEST_STATE
         .get_or_init(|| Mutex::new(None))
         .lock()
@@ -47,11 +48,11 @@ fn lock_latest_state() -> std::sync::MutexGuard<'static, Option<Box<CompositorSt
 
 fn cache_latest_state(event: &ServiceEvent<CompositorService>) {
     if let ServiceEvent::Update(CompositorEvent::StateChanged(state)) = event {
-        *lock_latest_state() = Some(state.clone());
+        *lock_latest_state() = Some(Arc::clone(state));
     }
 }
 
-fn cached_latest_state() -> Option<Box<CompositorState>> {
+fn cached_latest_state() -> Option<Arc<CompositorState>> {
     lock_latest_state().clone()
 }
 
@@ -225,7 +226,7 @@ impl ReadOnlyService for CompositorService {
                 // - assumes detect_backend is cheap
                 if let Some(backend) = detect_backend() {
                     let empty_init = CompositorService {
-                        state: Box::new(CompositorState::default()),
+                        state: Arc::new(CompositorState::default()),
                         backend,
                     };
                     if output.send(ServiceEvent::Init(empty_init)).await.is_err() {

@@ -85,17 +85,17 @@ impl UiWorkspace {
 }
 
 #[derive(Debug, Clone)]
-struct VirtualDesktop {
+struct VirtualDesktop<'a> {
     pub active: bool,
     pub windows: u16,
     pub has_urgent: bool,
-    pub window_classes: Vec<String>,
+    pub window_classes: Vec<&'a str>,
 }
 
-fn resolve_workspace_icons(window_classes: &[String]) -> Vec<XdgIcon> {
+fn resolve_workspace_icons<'a>(window_classes: impl IntoIterator<Item = &'a str>) -> Vec<XdgIcon> {
     window_classes
-        .iter()
-        .map(|class| class.to_lowercase())
+        .into_iter()
+        .map(str::to_lowercase)
         .unique()
         .map(|class_lower| {
             xdg_icons::get_icon_from_name(&class_lower).unwrap_or_else(xdg_icons::fallback_icon)
@@ -148,18 +148,19 @@ fn calculate_ui_workspaces(
         .map(|(idx, monitor)| (monitor.name.clone(), idx))
         .collect::<HashMap<_, _>>();
 
-    let workspaces = state
+    let mut seen_ids = HashSet::new();
+    let mut seen_names = HashSet::new();
+    let workspaces: Vec<_> = state
         .workspaces
-        .clone()
-        .into_iter()
-        .unique_by(|w| {
+        .iter()
+        .filter(|w| {
             if w.id > 0 {
-                format!("id:{}", w.id)
+                seen_ids.insert(w.id)
             } else {
-                format!("name:{}", w.name)
+                seen_names.insert(w.name.as_str())
             }
         })
-        .collect_vec();
+        .collect();
 
     let collect_icons = config.indicator_format == WorkspaceIndicatorFormat::NameAndIcons;
     let mut result: Vec<UiWorkspace> = Vec::with_capacity(workspaces.len());
@@ -180,7 +181,7 @@ fn calculate_ui_workspaces(
                     .next_back()
                     .map_or_else(String::new, |s| s.to_owned()),
                 monitor_id: w.monitor_id,
-                monitor: w.monitor,
+                monitor: w.monitor.clone(),
                 displayed: if active {
                     Displayed::Active
                 } else {
@@ -189,7 +190,8 @@ fn calculate_ui_workspaces(
                 windows: w.windows,
                 has_urgent: w.has_urgent,
                 is_special: true,
-                icons: collect_icons.then(|| resolve_workspace_icons(&w.window_classes)),
+                icons: collect_icons
+                    .then(|| resolve_workspace_icons(w.window_classes.iter().map(String::as_str))),
             });
         }
     }
@@ -208,7 +210,9 @@ fn calculate_ui_workspaces(
                 vdesk.windows += w.windows;
                 vdesk.active = vdesk.active || is_active;
                 vdesk.has_urgent = vdesk.has_urgent || w.has_urgent;
-                vdesk.window_classes.extend(w.window_classes);
+                vdesk
+                    .window_classes
+                    .extend(w.window_classes.iter().map(String::as_str));
             } else {
                 virtual_desktops.insert(
                     vdesk_id,
@@ -216,7 +220,7 @@ fn calculate_ui_workspaces(
                         active: is_active,
                         windows: w.windows,
                         has_urgent: w.has_urgent,
-                        window_classes: w.window_classes,
+                        window_classes: w.window_classes.iter().map(String::as_str).collect(),
                     },
                 );
             }
@@ -244,7 +248,8 @@ fn calculate_ui_workspaces(
                 windows: vdesk.windows,
                 has_urgent: vdesk.has_urgent,
                 is_special: false,
-                icons: collect_icons.then(|| resolve_workspace_icons(&vdesk.window_classes)),
+                icons: collect_icons
+                    .then(|| resolve_workspace_icons(vdesk.window_classes.iter().copied())),
             });
         });
 
@@ -254,14 +259,15 @@ fn calculate_ui_workspaces(
             result.push(UiWorkspace {
                 id: w.id,
                 index: w.index,
-                name: w.name,
+                name: w.name.clone(),
                 monitor_id: w.monitor_id,
-                monitor: w.monitor,
+                monitor: w.monitor.clone(),
                 displayed,
                 windows: w.windows,
                 has_urgent: w.has_urgent,
                 is_special: false,
-                icons: collect_icons.then(|| resolve_workspace_icons(&w.window_classes)),
+                icons: collect_icons
+                    .then(|| resolve_workspace_icons(w.window_classes.iter().map(String::as_str))),
             });
         }
     } else {
@@ -274,10 +280,10 @@ fn calculate_ui_workspaces(
                     .workspace_names
                     .get(idx)
                     .cloned()
-                    .or(Some(w.name))
+                    .or_else(|| Some(w.name.clone()))
                     .unwrap_or_else(|| w.id.to_string())
             } else {
-                w.name
+                w.name.clone()
             };
 
             result.push(UiWorkspace {
@@ -285,12 +291,13 @@ fn calculate_ui_workspaces(
                 index: w.index,
                 name: display_name,
                 monitor_id: w.monitor_id,
-                monitor: w.monitor,
+                monitor: w.monitor.clone(),
                 displayed,
                 windows: w.windows,
                 has_urgent: w.has_urgent,
                 is_special: false,
-                icons: collect_icons.then(|| resolve_workspace_icons(&w.window_classes)),
+                icons: collect_icons
+                    .then(|| resolve_workspace_icons(w.window_classes.iter().map(String::as_str))),
             });
         }
     }
@@ -360,8 +367,8 @@ fn calculate_ui_workspaces(
 #[allow(clippy::too_many_arguments)]
 fn workspace_button<'a>(
     theme: &AshellTheme,
-    name: String,
-    icons: Vec<XdgIcon>,
+    name: &'a str,
+    icons: &'a [XdgIcon],
     font_size: f32,
     empty: bool,
     urgent: bool,
@@ -378,17 +385,17 @@ fn workspace_button<'a>(
         let icon_size = font_size + 4.0;
         let children: Vec<Element<'a, Message>> =
             std::iter::once(text(name).size(font_size).into())
-                .chain(icons.into_iter().map(|i| {
+                .chain(icons.iter().map(|i| {
                     match i {
-                        XdgIcon::Svg { handle, .. } => Svg::new(handle)
+                        XdgIcon::Svg { handle, .. } => Svg::new(handle.clone())
                             .height(Length::Fixed(icon_size))
                             .width(Length::Shrink)
                             .into(),
-                        XdgIcon::Image(handle) => Image::new(handle)
+                        XdgIcon::Image(handle) => Image::new(handle.clone())
                             .height(Length::Fixed(icon_size))
                             .width(Length::Shrink)
                             .into(),
-                        XdgIcon::NerdFont(si) => icon(si).size(icon_size).into(),
+                        XdgIcon::NerdFont(si) => icon(*si).size(icon_size).into(),
                     }
                 }))
                 .collect();
@@ -663,10 +670,9 @@ impl Workspaces {
                             });
 
                             {
-                                let name = w.name.clone();
-                                let icons = w.icons.clone().unwrap_or_default();
+                                let name = w.name.as_str();
+                                let icons = w.icons.as_deref().unwrap_or_default();
                                 let has_icons = !icons.is_empty();
-                                let on_press = w.press_message();
 
                                 // Numbered workspaces animate to a fixed width; icon
                                 // and named workspaces size to their content instead.
@@ -687,14 +693,11 @@ impl Workspaces {
 
                                     if theme.animations_enabled {
                                         AnimationBuilder::new(target_width, move |width| {
-                                            let name = name.clone();
-                                            let icons = icons.clone();
-                                            let on_press = on_press.clone();
-                                            use_theme(move |theme| {
+                                            use_theme(|theme| {
                                                 workspace_button(
                                                     theme,
-                                                    name.clone(),
-                                                    icons.clone(),
+                                                    name,
+                                                    icons,
                                                     font_size,
                                                     empty,
                                                     urgent,
@@ -703,7 +706,7 @@ impl Workspaces {
                                                     Length::Fixed(width),
                                                     0.0,
                                                     height,
-                                                    on_press.clone(),
+                                                    w.press_message(),
                                                 )
                                             })
                                         })
@@ -723,7 +726,7 @@ impl Workspaces {
                                             Length::Fixed(target_width),
                                             0.0,
                                             height,
-                                            on_press,
+                                            w.press_message(),
                                         )
                                     }
                                 } else {
@@ -737,14 +740,11 @@ impl Workspaces {
 
                                     if theme.animations_enabled {
                                         AnimationBuilder::new(target_padding, move |padding| {
-                                            let name = name.clone();
-                                            let icons = icons.clone();
-                                            let on_press = on_press.clone();
-                                            use_theme(move |theme| {
+                                            use_theme(|theme| {
                                                 workspace_button(
                                                     theme,
-                                                    name.clone(),
-                                                    icons.clone(),
+                                                    name,
+                                                    icons,
                                                     font_size,
                                                     empty,
                                                     urgent,
@@ -753,7 +753,7 @@ impl Workspaces {
                                                     Length::Shrink,
                                                     padding,
                                                     height,
-                                                    on_press.clone(),
+                                                    w.press_message(),
                                                 )
                                             })
                                         })
@@ -773,7 +773,7 @@ impl Workspaces {
                                             Length::Shrink,
                                             target_padding,
                                             height,
-                                            on_press,
+                                            w.press_message(),
                                         )
                                     }
                                 })

@@ -345,14 +345,7 @@ impl MprisPlayerService {
             combined.push(
                 p.receive_metadata_changed()
                     .await
-                    .filter_map({
-                        move |m| async move {
-                            let new_metadata = m.get().await.map(MprisPlayerMetadata::from).ok();
-                            debug!("Metadata changed: {new_metadata:?}");
-
-                            Some(DbusEvent::DataChanged)
-                        }
-                    })
+                    .map(|_| DbusEvent::DataChanged)
                     .boxed(),
             );
         }
@@ -361,12 +354,7 @@ impl MprisPlayerService {
             combined.push(
                 p.receive_volume_changed()
                     .await
-                    .filter_map(move |v| async move {
-                        let new_volume = v.get().await.ok();
-                        debug!("Volume changed: {new_volume:?}");
-
-                        Some(DbusEvent::DataChanged)
-                    })
+                    .map(|_| DbusEvent::DataChanged)
                     .boxed(),
             );
         }
@@ -375,12 +363,7 @@ impl MprisPlayerService {
             combined.push(
                 p.receive_playback_status_changed()
                     .await
-                    .filter_map(move |v| async move {
-                        let new_state = v.get().await.map(PlaybackStatus::from).unwrap_or_default();
-                        debug!("PlaybackStatus changed: {new_state:?}");
-
-                        Some(DbusEvent::DataChanged)
-                    })
+                    .map(|_| DbusEvent::DataChanged)
                     .boxed(),
             );
         }

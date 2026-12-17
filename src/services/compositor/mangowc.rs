@@ -11,6 +11,7 @@ use crate::services::ServiceEvent;
 use anyhow::{Context, Result, anyhow};
 use serde::Deserialize;
 use std::process::Command as StdCommand;
+use std::sync::Arc;
 use tokio::{io::BufReader, process::Command, sync::broadcast};
 
 #[derive(Deserialize)]
@@ -69,7 +70,7 @@ pub async fn run_listener(tx: &broadcast::Sender<ServiceEvent<CompositorService>
     // A transient failure here must not kill the listener before the watch
     // starts; the first watch event (or the restart loop) recovers it.
     match fetch_state().await {
-        Ok(state) => send_state(tx, &state),
+        Ok(state) => send_state(tx, state),
         Err(e) => log::warn!("MangoWC initial state fetch failed: {e}"),
     }
 
@@ -100,7 +101,7 @@ pub async fn run_listener(tx: &broadcast::Sender<ServiceEvent<CompositorService>
 
         // A malformed event must not kill the listener: log it and keep watching.
         match serde_json::from_str::<AllMonitors>(trimmed) {
-            Ok(all) => send_state(tx, &build_state(all)),
+            Ok(all) => send_state(tx, build_state(all)),
             Err(e) => log::warn!("Failed to parse MangoWC watch event: {e}"),
         }
     }
@@ -124,9 +125,9 @@ pub async fn execute_command(cmd: CompositorCommand) -> Result<()> {
     }
 }
 
-fn send_state(tx: &broadcast::Sender<ServiceEvent<CompositorService>>, state: &CompositorState) {
+fn send_state(tx: &broadcast::Sender<ServiceEvent<CompositorService>>, state: CompositorState) {
     let _ = tx.send(ServiceEvent::Update(CompositorEvent::StateChanged(
-        Box::new(state.clone()),
+        Arc::new(state),
     )));
 }
 

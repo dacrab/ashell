@@ -10,7 +10,7 @@ use super::types::{
 use crate::services::ServiceEvent;
 use anyhow::{Context, Result, anyhow};
 use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use tokio::sync::broadcast;
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle,
@@ -56,7 +56,7 @@ fn event_loop(tx: broadcast::Sender<ServiceEvent<CompositorService>>) -> Result<
     state.handles_changed = false;
     state.publish_commands(&conn);
     let _ = tx.send(ServiceEvent::Update(CompositorEvent::StateChanged(
-        Box::new(state.build_state()),
+        Arc::new(state.build_state()),
     )));
 
     loop {
@@ -68,7 +68,7 @@ fn event_loop(tx: broadcast::Sender<ServiceEvent<CompositorService>>) -> Result<
                 state.publish_commands(&conn);
             }
             let _ = tx.send(ServiceEvent::Update(CompositorEvent::StateChanged(
-                Box::new(state.build_state()),
+                Arc::new(state.build_state()),
             )));
         }
     }

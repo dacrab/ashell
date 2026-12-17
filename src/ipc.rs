@@ -14,8 +14,12 @@ use std::sync::Arc;
 use crate::config;
 use crate::xdg;
 use anyhow::{Context, Result, anyhow};
-use clap::Subcommand;
+use clap::{
+    Subcommand,
+    builder::{BoolishValueParser, TypedValueParser},
+};
 use iced::{Subscription, futures::SinkExt, stream::channel};
+use std::ffi::OsStr;
 
 /// Maximum bytes to read from a client connection.
 const MAX_REQUEST_LEN: u64 = 4096;
@@ -235,11 +239,9 @@ fn parse_bool(name: &str, value: Option<&str>) -> Result<bool> {
         return Err(anyhow!("{name} requires a true or false argument"));
     };
 
-    match value.to_ascii_lowercase().as_str() {
-        "true" | "yes" | "on" | "1" => Ok(true),
-        "false" | "no" | "off" | "0" => Ok(false),
-        _ => Err(anyhow!("{name} expects true or false, got {value:?}")),
-    }
+    BoolishValueParser::new()
+        .parse_ref(&clap::Command::new("ipc"), None, OsStr::new(value))
+        .map_err(|_| anyhow!("{name} expects true or false, got {value:?}"))
 }
 
 impl FromStr for IpcCommand {
@@ -646,6 +648,18 @@ mod tests {
             let parsed = parse(command);
             assert_eq!(parsed.state(), Some(expected));
             assert_eq!(parsed.to_string(), format!("set-visibility {expected}"));
+        }
+    }
+
+    #[test]
+    fn boolish_state_accepts_short_spellings() {
+        for (command, expected) in [
+            ("set-visibility y", true),
+            ("set-visibility t", true),
+            ("set-visibility n", false),
+            ("set-visibility f", false),
+        ] {
+            assert_eq!(parse(command).state(), Some(expected));
         }
     }
 

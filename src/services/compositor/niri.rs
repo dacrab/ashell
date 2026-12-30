@@ -27,11 +27,11 @@ pub async fn execute_command(cmd: CompositorCommand) -> Result<()> {
         CompositorCommand::FocusWorkspace(id) => match u64::try_from(id) {
             Ok(id) => Action::FocusWorkspace {
                 reference: WorkspaceReferenceArg::Id(id),
+                skip_animation: false,
             },
             Err(_) => {
                 return Err(anyhow!(
-                    "Workspace ID {} is out of range for Niri backend",
-                    id
+                    "Workspace ID {id} is out of range for Niri backend"
                 ));
             }
         },
@@ -46,7 +46,7 @@ pub async fn execute_command(cmd: CompositorCommand) -> Result<()> {
             if action == "spawn" {
                 Action::SpawnSh { command: args }
             } else {
-                return Err(anyhow!("Unknown custom dispatch: {}", action));
+                return Err(anyhow!("Unknown custom dispatch: {action}"));
             }
         }
 
@@ -83,7 +83,7 @@ pub async fn run_listener(tx: &broadcast::Sender<ServiceEvent<CompositorService>
 
     let reply: Reply = serde_json::from_str(&line).context("Failed to parse handshake")?;
     if let Err(e) = reply {
-        return Err(anyhow!("Niri refused EventStream: {}", e));
+        return Err(anyhow!("Niri refused EventStream: {e}"));
     }
 
     // 5. Shutdown write half
@@ -110,8 +110,7 @@ pub async fn run_listener(tx: &broadcast::Sender<ServiceEvent<CompositorService>
                 // - non-optional existing fields should not be removed
                 // However, new fields and enum variants will be added, so you should handle unknown fields or variants gracefully where reasonable.
                 log::debug!(
-                    "Failed to parse Niri event (this is caused by niri's IPC not being version bound) -> {:?}",
-                    e
+                    "Failed to parse Niri event (this is caused by niri's IPC not being version bound) -> {e:?}"
                 );
                 continue;
             }
@@ -188,7 +187,7 @@ async fn send_request(stream: &mut UnixStream, request: Request) -> Result<Respo
     reader.read_line(&mut response_line).await?;
 
     let reply: Reply = serde_json::from_str(&response_line)?;
-    reply.map_err(|e| anyhow!("Niri error: {}", e))
+    reply.map_err(|e| anyhow!("Niri error: {e}"))
 }
 
 async fn app_window_id(pid: Option<u32>, apps: &[String], title: Option<&str>) -> Result<u64> {

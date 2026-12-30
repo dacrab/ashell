@@ -152,7 +152,7 @@ serde = { version = "1", default-features = false, features = [
     "derive",
 ], optional = true }
 serde_json = { version = "1", optional = true }
-sysinfo = { version = "0.39", features = ["linux-netdevs"], optional = true }
+sysinfo = { version = "0.40", features = ["linux-netdevs"], optional = true }
 tokio = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
 udev = { version = "0.9", features = ["send", "sync"], optional = true }

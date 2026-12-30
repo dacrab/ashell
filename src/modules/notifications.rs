@@ -103,7 +103,7 @@ fn invoke_and_close_task(
                 }
             }
             Ok(false) => {}
-            Err(e) => error!("Failed to close notification id {}: {}", id, e),
+            Err(e) => error!("Failed to close notification id {id}: {e}"),
         }
     })
     .discard()

@@ -407,10 +407,7 @@ impl Outputs {
 
             Task::batch(vec![destroy_task, destroy_fallback_task, task])
         } else {
-            debug!(
-                "Output {:?} does not match configured output target {:?}",
-                name, request_outputs
-            );
+            debug!("Output {name:?} does not match configured output target {request_outputs:?}");
 
             self.entries.push((
                 OutputKey {

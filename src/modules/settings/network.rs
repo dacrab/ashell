@@ -391,7 +391,7 @@ impl NetworkSettings {
                         ActiveConnectionInfo::WiFi { strength, .. } => Some(*strength),
                         _ => None,
                     };
-                    let strength_text = strength.map_or("100%".to_string(), |s| format!("{}%", s));
+                    let strength_text = strength.map_or("100%".to_string(), |s| format!("{s}%"));
                     let label = match self.config.indicator_format {
                         SettingsFormat::Name | SettingsFormat::IconAndName => a.name().to_string(),
                         _ => strength_text,

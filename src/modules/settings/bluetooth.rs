@@ -437,7 +437,7 @@ impl BluetoothSettings {
                     format_indicator(
                         self.config.indicator_format,
                         StaticIcon::BluetoothConnected,
-                        text(format!("{}", connected_count)),
+                        text(format!("{connected_count}")),
                         IndicatorState::Normal,
                         super::Settings::indicator_size(),
                     )

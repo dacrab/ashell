@@ -669,10 +669,8 @@ pub enum SettingsIndicator {
 #[derive(Deserialize, Copy, Clone, Default, PartialEq, Eq, Debug)]
 pub enum SettingsFormat {
     Icon,
-    #[serde(alias = "Value")]
     Percentage,
     #[default]
-    #[serde(alias = "IconAndValue")]
     IconAndPercentage,
     Time,
     IconAndTime,
@@ -830,9 +828,7 @@ pub struct SettingsCustomButton {
 #[derive(Deserialize, Copy, Clone, Default, PartialEq, Eq, Debug)]
 pub enum MediaPlayerFormat {
     Icon,
-    #[serde(alias = "Title")]
     Text,
-    #[serde(alias = "IconAndTitle")]
     #[default]
     IconAndText,
     Cover,
@@ -2743,5 +2739,13 @@ mod tests {
         assert_eq!(sunday.first_weekday, Some(FirstWeekday::Sunday));
         assert_eq!(sunday.resolved_first_weekday(), chrono::Weekday::Sun);
         assert!(parse("[tempo]\nfirst_weekday = \"Funday\"").is_err());
+    }
+
+    #[test]
+    fn removed_legacy_format_names_are_rejected() {
+        assert!(parse("[settings]\naudio_indicator_format = \"Value\"").is_err());
+        assert!(parse("[settings]\naudio_indicator_format = \"IconAndValue\"").is_err());
+        assert!(parse("[media_player]\nindicator_format = \"Title\"").is_err());
+        assert!(parse("[media_player]\nindicator_format = \"IconAndTitle\"").is_err());
     }
 }

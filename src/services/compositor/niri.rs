@@ -28,6 +28,7 @@ pub async fn execute_command(cmd: CompositorCommand) -> Result<()> {
         CompositorCommand::FocusWorkspace(id) => match u64::try_from(id) {
             Ok(id) => Action::FocusWorkspace {
                 reference: WorkspaceReferenceArg::Id(id),
+                skip_animation: false,
             },
             Err(_) => {
                 return Err(anyhow!(

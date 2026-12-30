@@ -257,8 +257,8 @@ something meaningful to show for each of them. The values are:
 | Value | Shows |
 | --- | --- |
 | `Icon` | Only the icon |
-| `Percentage` (alias `Value`) | Only the value (percentage, count, or strength) |
-| `IconAndPercentage` (alias `IconAndValue`) | The icon followed by the value |
+| `Percentage` | Only the value (percentage, count, or strength) |
+| `IconAndPercentage` | The icon followed by the value |
 | `Time` | Only the remaining time (battery indicators) |
 | `IconAndTime` | The icon followed by the remaining time |
 | `Name` | Only the name |
@@ -491,7 +491,7 @@ The default value is `Icon`.
 
 ```toml
 [settings]
-bluetooth_indicator_format = "IconAndValue"
+bluetooth_indicator_format = "IconAndPercentage"
 ```
 
 ### Brightness Format

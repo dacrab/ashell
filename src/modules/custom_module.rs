@@ -342,7 +342,7 @@ impl Custom {
                                 // Keep `child` in this task: cancelling the
                                 // subscription drops it, and `kill_on_drop`
                                 // then kills the process instead of leaking it.
-                                let mut wait = Box::pin(child.wait());
+                                let mut wait = std::pin::pin!(child.wait());
 
                                 loop {
                                     tokio::select! {

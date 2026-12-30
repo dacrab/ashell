@@ -674,10 +674,8 @@ pub enum SettingsIndicator {
 #[derive(Deserialize, Copy, Clone, Default, PartialEq, Eq, Debug)]
 pub enum SettingsFormat {
     Icon,
-    #[serde(alias = "Value")]
     Percentage,
     #[default]
-    #[serde(alias = "IconAndValue")]
     IconAndPercentage,
     Time,
     IconAndTime,
@@ -835,9 +833,7 @@ pub struct SettingsCustomButton {
 #[derive(Deserialize, Copy, Clone, Default, PartialEq, Eq, Debug)]
 pub enum MediaPlayerFormat {
     Icon,
-    #[serde(alias = "Title")]
     Text,
-    #[serde(alias = "IconAndTitle")]
     #[default]
     IconAndText,
     Cover,

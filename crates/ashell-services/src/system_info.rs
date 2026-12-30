@@ -143,12 +143,25 @@ impl SystemInfo {
         } = self.options.clone();
 
         let stats = sample_every("ashell:sysinfo", interval, move || {
-            let mut sampler = Sampler::new(sensor);
-            move || sampler.sample()
+            let mut sampler = open_sampler(&sensor);
+            move || {
+                if sampler.is_none() {
+                    sampler = open_sampler(&sensor);
+                }
+                sampler.as_mut().map(Sampler::sample).unwrap_or_default()
+            }
         });
         let disks = sample_every("ashell:disks", interval, move || {
-            let mut disks = Disks::new_with_refreshed_list();
-            move || read_disks(&mut disks, mounts.as_deref())
+            let mut disks = open_disks();
+            move || {
+                if disks.is_none() {
+                    disks = open_disks();
+                }
+                disks
+                    .as_mut()
+                    .map(|disks| read_disks(disks, mounts.as_deref()))
+                    .unwrap_or_default()
+            }
         });
 
         stream::select(stats.map(Either::Left), disks.map(Either::Right))
@@ -209,28 +222,50 @@ struct Sampler {
     cores: Option<usize>,
 }
 
+fn open_sampler(sensor: &TemperatureSensor) -> Option<Sampler> {
+    match Sampler::new(sensor.clone()) {
+        Ok(sampler) => Some(sampler),
+        Err(e) => {
+            warn!("Failed to initialize sysinfo: {e}");
+            None
+        }
+    }
+}
+
+fn open_disks() -> Option<Disks> {
+    match Disks::new_with_refreshed_list() {
+        Ok(disks) => Some(disks),
+        Err(e) => {
+            warn!("Failed to initialize disks: {e}");
+            None
+        }
+    }
+}
+
 impl Sampler {
-    fn new(sensor: TemperatureSensor) -> Self {
+    fn new(sensor: TemperatureSensor) -> Result<Self, sysinfo::Error> {
         let system =
-            System::new_with_specifics(RefreshKind::nothing().with_cpu(CpuRefreshKind::nothing()));
+            System::new_with_specifics(RefreshKind::nothing().with_cpu(CpuRefreshKind::nothing()))?;
+        let components = Components::new_with_refreshed_list()?;
+        let networks = Networks::new_with_refreshed_list()?;
         let brand = system
             .cpus()
             .first()
             .map(|cpu| cpu.brand().trim().to_string())
             .unwrap_or_default();
 
-        Self {
+        Ok(Self {
             system,
-            components: Components::new_with_refreshed_list(),
-            networks: Networks::new_with_refreshed_list(),
+            components,
+            networks,
             sensor,
             sensor_label: None,
             last_reading: None,
             last_check: None,
             host: System::host_name().unwrap_or_default(),
             brand,
-            cores: System::physical_core_count(),
-        }
+            cores: System::physical_core_count().ok(),
+        })
     }
 
     fn sample(&mut self) -> SystemInfoData {
@@ -268,7 +303,7 @@ impl Sampler {
 
         SystemInfoData {
             host: self.host.clone(),
-            uptime: Duration::from_secs(System::uptime()),
+            uptime: Duration::from_secs(System::uptime().unwrap_or_default()),
             cpu,
             memory,
             swap,
@@ -327,7 +362,10 @@ impl Sampler {
         let mut interfaces: Vec<_> = self
             .networks
             .iter()
-            .filter_map(|(name, data)| interface_priority(name).map(|p| (p, name.as_str(), data)))
+            .filter_map(|(name, data)| {
+                let name = name.to_str()?;
+                interface_priority(name).map(|p| (p, name, data))
+            })
             .collect();
         interfaces.sort_by_key(|(priority, name, _)| (*priority, *name));
 

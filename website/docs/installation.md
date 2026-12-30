@@ -127,7 +127,7 @@ To build Ashell from source, ensure the following dependencies are installed.
 
 ### Build dependencies
 
-- Rust with `cargo`: minimum supported version **1.89**
+- Rust with `cargo`: minimum supported version **1.95**
 - `pkg-config`
 - `clang` / `llvm`: required by `bindgen` to generate the `libpulse`,
   `libpipewire`, and `libudev` bindings

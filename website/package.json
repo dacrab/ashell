@@ -16,21 +16,28 @@
     "typecheck": "tsc"
   },
   "dependencies": {
-    "@docusaurus/core": "3.10.2",
-    "@docusaurus/faster": "3.10.2",
-    "@docusaurus/preset-classic": "3.10.2",
-    "@easyops-cn/docusaurus-search-local": "^0.55.3",
+    "@docusaurus/core": "4.0.0-canary-7317-b6e584a",
+    "@docusaurus/plugin-content-docs": "4.0.0-canary-7317-b6e584a",
+    "@docusaurus/plugin-content-pages": "4.0.0-canary-7317-b6e584a",
+    "@docusaurus/plugin-css-cascade-layers": "4.0.0-canary-7317-b6e584a",
+    "@docusaurus/plugin-sitemap": "4.0.0-canary-7317-b6e584a",
+    "@docusaurus/theme-classic": "4.0.0-canary-7317-b6e584a",
     "@mdx-js/react": "^3.1.1",
     "clsx": "^2.1.1",
+    "docusaurus-lunr-search": "3.6.0",
+    "lunr": "2.3.9",
     "prism-react-renderer": "^2.4.1",
-    "react": "19.2.4",
-    "react-dom": "19.2.4"
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@docusaurus/module-type-aliases": "3.10.2",
-    "@docusaurus/tsconfig": "3.10.2",
-    "@docusaurus/types": "3.10.2",
-    "typescript": "~6.0.3"
+    "@docusaurus/module-type-aliases": "4.0.0-canary-7317-b6e584a",
+    "@docusaurus/tsconfig": "4.0.0-canary-7317-b6e584a",
+    "@docusaurus/types": "4.0.0-canary-7317-b6e584a",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/webpack-env": "^1.18.8",
+    "typescript": "~7.1.2"
   },
   "browserslist": {
     "production": [
@@ -45,21 +52,7 @@
     ]
   },
   "engines": {
-    "node": ">=18.0"
+    "node": ">=26.15.1"
   },
-  "packageManager": "pnpm@10.12.4+sha512.5ea8b0deed94ed68691c9bad4c955492705c5eeb8a87ef86bc62c74a26b037b08ff9570f108b2e4dbd1dd1a9186fea925e527f141c648e85af45631074680184",
-  "pnpm": {
-    "overrides": {
-      "serialize-javascript": "^7.1.7",
-      "tinypool": "^2.2.0",
-      "websocket-driver": "^0.8.3",
-      "uuid": "^11.1.1",
-      "css-what": "^8.1.0",
-      "parse5": "^8.1.1",
-      "parse5-htmlparser2-tree-adapter": "^8.0.2",
-      "parse5-parser-stream": "^8.1.1",
-      "htmlparser2": "^10.1.0",
-      "css-select": "^5.2.2"
-    }
-  }
+  "packageManager": "pnpm@12.31.0"
 }

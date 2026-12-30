@@ -4,10 +4,12 @@ import clsx from "clsx";
 
 import classes from "./gallery.module.css";
 
-const importAll = (r) => r.keys().map(r);
+const importAll = (r: __WebpackModuleApi.RequireContext): string[] =>
+  r.keys().map((key) => r<{ default: string }>(key).default);
+
 const images = importAll(
   require.context("../../static/img/gallery", false, /\.(png|jpe?g|svg)$/),
-).map((img) => img.default);
+);
 
 const maxThumbnail = 8;
 const scrollLimit = 3;

@@ -7,7 +7,7 @@
 
 ## Rust Toolchain
 
-ashell requires **Rust 1.89+** (edition 2024). Install via [rustup](https://rustup.rs/):
+ashell requires **Rust 1.95+** (edition 2024). Install via [rustup](https://rustup.rs/):
 
 ```bash
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh

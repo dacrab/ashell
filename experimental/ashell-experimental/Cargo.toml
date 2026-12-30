@@ -30,7 +30,7 @@ futures.workspace = true
 guido.workspace = true
 inotify = { version = "0.11", default-features = false, features = ["stream"] }
 log.workspace = true
-qrcode = { version = "0.14", default-features = false }
+qrcode = { version = "0.15", default-features = false }
 serde.workspace = true
 styletto.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync"] }

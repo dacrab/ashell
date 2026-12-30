@@ -25,7 +25,7 @@ cargo build --release
 
 ## Manual Setup
 
-If you don't use Nix, install the [prerequisites](prerequisites.md) for your distribution and ensure Rust 1.89+ is installed.
+If you don't use Nix, install the [prerequisites](prerequisites.md) for your distribution and ensure Rust 1.95+ is installed.
 
 ## Editor Setup
 

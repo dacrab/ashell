@@ -1,18 +1,19 @@
 import type { ReactNode } from "react";
 import clsx from "clsx";
 import Heading from "@theme/Heading";
+import useBaseUrl from "@docusaurus/useBaseUrl";
 import styles from "./styles.module.css";
 
 type FeatureItem = {
   title: string;
-  Svg: React.ComponentType<React.ComponentProps<"svg">>;
+  image: string;
   description: ReactNode;
 };
 
 const FeatureList: FeatureItem[] = [
   {
     title: "Ready to Go",
-    Svg: require("@site/static/img/rocket.svg").default,
+    image: "/img/rocket.svg",
     description: (
       <>
         Ashell is ready to use out of the box. Just install it, start using it,
@@ -22,7 +23,7 @@ const FeatureList: FeatureItem[] = [
   },
   {
     title: "Everything You Need, Built In",
-    Svg: require("@site/static/img/settings.svg").default,
+    image: "/img/settings.svg",
     description: (
       <>
         Ashell comes with essential modules like workspaces, time, battery,
@@ -32,7 +33,7 @@ const FeatureList: FeatureItem[] = [
   },
   {
     title: "Powered by iced",
-    Svg: require("@site/static/img/iced.svg").default,
+    image: "/img/iced.svg",
     description: (
       <>
         A cross-platform GUI library for Rust focused on simplicity and
@@ -42,11 +43,15 @@ const FeatureList: FeatureItem[] = [
   },
 ];
 
-function Feature({ title, Svg, description }: FeatureItem) {
+function Feature({ title, image, description }: FeatureItem) {
   return (
     <div className={clsx("col col--4")}>
       <div className="text--center">
-        <Svg className={styles.featureSvg} role="img" />
+        <img
+          src={useBaseUrl(image)}
+          className={styles.featureSvg}
+          alt=""
+        />
       </div>
       <div className="text--center padding-horiz--md">
         <Heading as="h3">{title}</Heading>

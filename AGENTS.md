@@ -16,7 +16,7 @@ ashell is a status bar for Wayland compositors, written in Rust with the iced GU
 It has dedicated backends for Hyprland and Niri and a generic Wayland fallback for other compositors.
 It follows the Elm architecture (model → update → view) with a modular design separating UI modules from backend services.
 
-- **Edition:** 2024, **MSRV:** 1.89
+- **Edition:** 2024, **MSRV:** 1.95
 - **License:** GPL-3.0-or-later
 - **iced fork:** custom fork with multi-window, wayland, wgpu support
 

@@ -23,8 +23,6 @@ this with the `indicator_format` field:
 | `CoverAndText` | Displays the album cover followed by the text.             |
 | `Cover`        | Displays only the album cover in the status bar.           |
 
-`Title` and `IconAndTitle` are accepted as aliases of `Text` and `IconAndText`.
-
 Use `Icon` if you want a compact indicator or have limited space.
 
 The cover fills the height of the bar, so it grows with it: raise the module's

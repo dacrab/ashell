@@ -97,10 +97,7 @@ impl TempoConfig {
                 Some("friday") => config.first_weekday = Some(Weekday::Fri),
                 Some("saturday") => config.first_weekday = Some(Weekday::Sat),
                 Some("sunday") => config.first_weekday = Some(Weekday::Sun),
-                _ => warn(
-                    "first_weekday",
-                    "expected \"monday\" to \"sunday\"".into(),
-                ),
+                _ => warn("first_weekday", "expected \"monday\" to \"sunday\"".into()),
             }
         }
 

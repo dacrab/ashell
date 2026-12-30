@@ -1,6 +1,6 @@
 import { themes as prismThemes } from "prism-react-renderer";
 import type { Config } from "@docusaurus/types";
-import type * as Preset from "@docusaurus/preset-classic";
+import type { Options as ThemeOptions } from "@docusaurus/theme-classic";
 
 // This runs in Node.js - Don't use client-side code here (browser APIs, JSX...)
 
@@ -8,11 +8,6 @@ const config: Config = {
   title: "Ashell",
   tagline: "A ready to go status bar for Wayland compositors",
   favicon: "img/favicon.svg",
-
-  // Future flags, see https://docusaurus.io/docs/api/docusaurus-config#future
-  future: {
-    v4: true, // Improve compatibility with the upcoming Docusaurus v4
-  },
 
   // Set the production url of your site here
   url: "https://malpenzibo.github.io",
@@ -41,30 +36,31 @@ const config: Config = {
     locales: ["en"],
   },
 
-  presets: [
+  themes: [
     [
-      "classic",
+      require.resolve("@docusaurus/theme-classic"),
       {
-        docs: {
-          sidebarPath: "./sidebars.ts",
-        },
-        theme: {
-          customCss: "./src/css/custom.css",
-        },
-      } satisfies Preset.Options,
+        customCss: "./src/css/custom.css",
+      } satisfies ThemeOptions,
     ],
   ],
 
   plugins: [
+    require.resolve("@docusaurus/plugin-css-cascade-layers"),
     [
-      require.resolve("@easyops-cn/docusaurus-search-local"),
+      require.resolve("@docusaurus/plugin-content-docs"),
       {
-        hashed: true,
-        indexDocs: true,
-        indexBlog: false,
-        indexPages: true,
-        docsRouteBasePath: "/",
-        searchBarShortcutHint: false,
+        sidebarPath: "./sidebars.ts",
+      },
+    ],
+    require.resolve("@docusaurus/plugin-content-pages"),
+    require.resolve("@docusaurus/plugin-sitemap"),
+
+    [
+      require.resolve("docusaurus-lunr-search"),
+      {
+        languages: ["en"],
+        highlightResult: false,
       },
     ],
   ],
@@ -178,7 +174,7 @@ const config: Config = {
       darkTheme: prismThemes.dracula,
       additionalLanguages: ["toml"],
     },
-  } satisfies Preset.ThemeConfig,
+  },
 };
 
 export default config;

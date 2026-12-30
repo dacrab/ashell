@@ -8,7 +8,7 @@ ashell's dependencies are managed in `Cargo.toml`. This chapter covers the key d
 
 | Crate | Version | Purpose |
 |-------|---------|---------|
-| `iced` (iced_layershell) | Git (`v0.6.0`) | GUI framework with Wayland layer shell support via [iced_layershell](https://github.com/MalpenZibo/iced_layershell) |
+| `iced` (iced_layershell) | Git (`v0.6.2`) | GUI framework with Wayland layer shell support via [iced_layershell](https://github.com/MalpenZibo/iced_layershell) |
 
 The dependency is aliased as `iced` in `Cargo.toml` (`package = "iced_layershell"`). It uses these features:
 - `tokio` — Async runtime integration
@@ -28,8 +28,8 @@ The dependency is aliased as `iced` in `Cargo.toml` (`package = "iced_layershell
 
 | Crate | Version | Purpose |
 |-------|---------|---------|
-| `hyprland` | Git (`master`) | Hyprland IPC client |
-| `niri-ipc` | 26.4 | Niri IPC client |
+| `hyprland` | Git (pinned rev) | Hyprland IPC client |
+| `niri-ipc` | 26.12 | Niri IPC client |
 
 ### System Integration
 
@@ -40,7 +40,7 @@ The dependency is aliased as `iced` in `Cargo.toml` (`package = "iced_layershell
 | `pipewire` | 0.10 | PipeWire integration |
 | `wayland-client` | 0.31 | Wayland protocol client |
 | `wayland-protocols` | 0.32 | Wayland protocol definitions |
-| `sysinfo` | 0.39 | CPU, RAM, disk, network statistics, through the `system_info` feature of `ashell-services` |
+| `sysinfo` | 0.40 | CPU, RAM, disk, network statistics, through the `system_info` feature of `ashell-services` |
 | `udev` | 0.9 | Device monitoring |
 
 ### Configuration
@@ -62,10 +62,10 @@ The dependency is aliased as `iced` in `Cargo.toml` (`package = "iced_layershell
 | `chrono-tz` | 0.10.4 | Timezone support |
 | `regex` | 1.12.2 | Regular expressions (config parsing) |
 | `hex_color` | 3 | Hex color parsing in config |
-| `itertools` | 0.15 | Iterator utilities |
+| `itertools` | 0.16 | Iterator utilities |
 | `anyhow` | 1 | Error handling |
 | `log` | 0.4 | Logging facade |
-| `flexi_logger` | 0.31 | Logging implementation |
+| `flexi_logger` | 0.32 | Logging implementation |
 | `signal-hook-tokio` | 0.4 | Unix signal handling (SIGUSR1) |
 | `reqwest` | 0.13 | HTTP client (media artwork) |
 | `url` | 2.5.7 | URL parsing |
@@ -82,9 +82,9 @@ The dependency is aliased as `iced` in `Cargo.toml` (`package = "iced_layershell
 
 Three dependencies come from git instead of crates.io:
 
-- [`iced_layershell`](https://github.com/MalpenZibo/iced_layershell) (aliased as `iced`) — pinned to tag `v0.6.0`
-- [`hyprland`](https://github.com/hyprland-community/hyprland-rs) — tracks the `master` branch
-- [`softbuffer`](https://github.com/MalpenZibo/softbuffer) — replaced via `[patch.crates-io]` with a fork (branch `wayland-argb`) that uses `wl_shm` Argb8888, so the tiny-skia fallback renderer honors alpha on Wayland (upstream hardcodes Xrgb8888, which the compositor treats as fully opaque). The fork is based on v0.4.8 to match the `iced_tiny_skia` release `iced` depends on — rebasing it past 0.4.x will break the patch.
+- [`iced_layershell`](https://github.com/MalpenZibo/iced_layershell) (aliased as `iced`) — pinned to tag `v0.6.2`
+- [`hyprland`](https://github.com/romanstingler/hyprland-rs-next) — pinned to a commit on the fork
+- [`softbuffer`](https://github.com/MalpenZibo/softbuffer) — replaced via `[patch.crates-io]` with a fork pinned to a commit on `wayland-argb` that uses `wl_shm` Argb8888, so the tiny-skia fallback renderer honors alpha on Wayland (upstream hardcodes Xrgb8888, which the compositor treats as fully opaque). The fork is based on v0.4.8 to match the `iced_tiny_skia` release `iced` depends on — rebasing it past 0.4.x will break the patch.
 
 `Cargo.lock` pins each source to an exact commit, so clones build reproducibly; only an explicit `cargo update -p <crate>` moves a branch-tracking dependency.
 

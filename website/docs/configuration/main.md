@@ -42,7 +42,7 @@ cannot be changed via hot-reload.
 
 :::
 
-:::caution
+:::warning
 
 On multi-user systems, avoid setting `directory` to a shared path like `/tmp/ashell`.
 ashell does not check the ownership or mode of a `directory` you set yourself.

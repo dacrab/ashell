@@ -32,7 +32,7 @@ pub mod privacy;
 mod retry;
 #[cfg(feature = "rfkill")]
 pub mod rfkill;
-#[cfg(any(feature = "audio", feature = "notifications"))]
+#[cfg(any(feature = "audio", feature = "notifications", feature = "updates"))]
 mod snapshot;
 #[cfg(any(
     feature = "bluetooth",
@@ -46,10 +46,14 @@ mod snapshot;
     feature = "weather"
 ))]
 pub mod stream;
+#[cfg(feature = "system_info")]
+pub mod system_info;
 #[cfg(feature = "throttle")]
 pub mod throttle;
 #[cfg(any(feature = "brightness", feature = "keyboard_locks", feature = "rfkill"))]
 mod udev_monitor;
+#[cfg(feature = "updates")]
+pub mod updates;
 #[cfg(feature = "upower")]
 pub mod upower;
 #[cfg(feature = "weather")]

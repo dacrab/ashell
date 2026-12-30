@@ -165,7 +165,6 @@ dependencies = [
  "serde_with",
  "shellexpand",
  "signal-hook-tokio",
- "sysinfo",
  "tokio",
  "tokio-stream",
  "toml 1.1.4+spec-1.1.0",
@@ -185,6 +184,7 @@ dependencies = [
  "i18n-embed",
  "i18n-embed-fl",
  "log",
+ "pure-rust-locales",
  "serde",
  "unic-langid",
 ]
@@ -209,6 +209,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "sysinfo",
  "tokio",
  "udev",
  "url",

@@ -55,6 +55,7 @@ right = [ "SystemInfo", "MediaPlayer", [ "Tray", "Tempo", "Privacy", "Settings" 
 check_cmd = "checkupdates; paru -Qua"
 update_cmd = 'alacritty -e bash -c "paru; echo Done - Press enter to exit; read" &'
 interval = 3600             # seconds (default); effective minimum at runtime is 60
+format = "lines"            # "lines" (default): `package old -> new`; "json": a JSON array of updates
 
 # ── Workspaces ────────────────────────────────────────────────────────────────
 
@@ -166,6 +167,7 @@ clock_format = "%a %d %b %R"
 # weather_location = "Current"
 weather_indicator = "IconAndTemperature"  # (default), "Icon", or "None"
 # wind_speed_unit = "Kmh"   # (default: None = derive from locale) "Kmh", "Mph", or "Ms"
+# first_weekday = "Monday"  # (default: None = derive from locale) "Monday" through "Sunday"
 
 # ── Notifications ─────────────────────────────────────────────────────────────
 

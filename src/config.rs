@@ -2,6 +2,8 @@ use crate::app::Message;
 use crate::services::upower::PeripheralDeviceKind;
 use crate::theme::Space;
 use ashell_i18n::{TemperatureUnit, UnitSystem, unit_system};
+use ashell_services::system_info::TemperatureSensor;
+use ashell_services::updates::Format as UpdatesFormat;
 use hex_color::HexColor;
 use iced::futures::StreamExt;
 use iced::{Color, Subscription, futures::SinkExt, stream::channel, theme::palette};
@@ -109,9 +111,6 @@ pub struct AnimationsConfig {
 
 impl Config {
     fn validate(&mut self) {
-        if let Some(ref mut updates) = self.updates {
-            updates.validate();
-        }
         self.appearance.bar.margin.validate("appearance.bar.margin");
         self.appearance
             .bar
@@ -138,18 +137,13 @@ pub struct UpdatesModuleConfig {
     pub update_cmd: String,
     #[serde(default = "UpdatesModuleConfig::default_interval")]
     pub interval: u64,
+    #[serde(default)]
+    pub format: UpdatesFormat,
 }
 
 impl UpdatesModuleConfig {
     const fn default_interval() -> u64 {
         3600
-    }
-
-    fn validate(&mut self) {
-        if self.interval == 0 {
-            warn!("UpdatesModuleConfig.interval is 0, setting to 1");
-            self.interval = 1;
-        }
     }
 }
 
@@ -305,29 +299,6 @@ impl Default for SystemInfoMemory {
 
 const DEFAULT_TEMP_WARN_CELSIUS: i32 = 60;
 const DEFAULT_TEMP_ALERT_CELSIUS: i32 = 80;
-
-#[derive(Deserialize, Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub enum TemperatureSensorType {
-    #[default]
-    Cpu,
-    Gpu,
-    Acpi,
-    Nvme,
-}
-
-/// A type keyword (auto-detected) or an exact sensor label.
-#[derive(Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
-#[serde(untagged)]
-pub enum TemperatureSensor {
-    Type(TemperatureSensorType),
-    Label(String),
-}
-
-impl Default for TemperatureSensor {
-    fn default() -> Self {
-        Self::Type(TemperatureSensorType::default())
-    }
-}
 
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(default)]
@@ -576,6 +547,8 @@ pub struct TempoModuleConfig {
     pub weather_indicator: WeatherIndicator,
     #[serde(default)]
     pub wind_speed_unit: Option<WindSpeedUnit>,
+    #[serde(default)]
+    pub first_weekday: Option<FirstWeekday>,
 }
 
 impl TempoModuleConfig {
@@ -587,6 +560,12 @@ impl TempoModuleConfig {
                 UnitSystem::Metric => WindSpeedUnit::Kmh,
             },
         }
+    }
+
+    pub fn resolved_first_weekday(&self) -> chrono::Weekday {
+        self.first_weekday
+            .map(FirstWeekday::weekday)
+            .unwrap_or_else(ashell_i18n::first_weekday)
     }
 
     fn validate(&mut self) {
@@ -647,6 +626,33 @@ impl Default for TempoModuleConfig {
             weather_location: None,
             weather_indicator: WeatherIndicator::IconAndTemperature,
             wind_speed_unit: None,
+            first_weekday: None,
+        }
+    }
+}
+
+/// The calendar's first weekday; the locale's when unset.
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FirstWeekday {
+    Monday,
+    Tuesday,
+    Wednesday,
+    Thursday,
+    Friday,
+    Saturday,
+    Sunday,
+}
+
+impl FirstWeekday {
+    pub fn weekday(self) -> chrono::Weekday {
+        match self {
+            Self::Monday => chrono::Weekday::Mon,
+            Self::Tuesday => chrono::Weekday::Tue,
+            Self::Wednesday => chrono::Weekday::Wed,
+            Self::Thursday => chrono::Weekday::Thu,
+            Self::Friday => chrono::Weekday::Fri,
+            Self::Saturday => chrono::Weekday::Sat,
+            Self::Sunday => chrono::Weekday::Sun,
         }
     }
 }
@@ -2500,6 +2506,26 @@ mod tests {
     }
 
     #[test]
+    fn updates_format_defaults_to_lines_and_parses_json() {
+        let updates = |extra: &str| {
+            parse(&format!(
+                "[updates]\ncheck_cmd = \"true\"\nupdate_cmd = \"true\"\n{extra}"
+            ))
+            .unwrap()
+            .updates
+            .unwrap()
+            .format
+        };
+
+        assert_eq!(updates(""), UpdatesFormat::Lines);
+        assert_eq!(updates("format = \"json\""), UpdatesFormat::Json);
+        assert!(
+            parse("[updates]\ncheck_cmd = \"true\"\nupdate_cmd = \"true\"\nformat = \"xml\"")
+                .is_err()
+        );
+    }
+
+    #[test]
     fn parses_issue_example() {
         let modules = parse(
             r##"
@@ -2704,6 +2730,40 @@ mod tests {
     }
 
     #[test]
+    fn temperature_sensor_is_a_kind_or_a_label() {
+        use ashell_services::system_info::SensorKind;
+
+        let sensor = |value: &str| {
+            parse(&format!("[system_info.temperature]\nsensor = {value}"))
+                .unwrap()
+                .system_info
+                .temperature
+                .sensor
+        };
+
+        assert_eq!(
+            parse("").unwrap().system_info.temperature.sensor,
+            TemperatureSensor::Kind(SensorKind::Cpu)
+        );
+        for (value, kind) in [
+            ("Cpu", SensorKind::Cpu),
+            ("Gpu", SensorKind::Gpu),
+            ("Acpi", SensorKind::Acpi),
+            ("Nvme", SensorKind::Nvme),
+        ] {
+            assert_eq!(
+                sensor(&format!("\"{value}\"")),
+                TemperatureSensor::Kind(kind)
+            );
+        }
+        assert_eq!(
+            sensor("\"k10temp Tctl\""),
+            TemperatureSensor::Label("k10temp Tctl".into())
+        );
+        assert_eq!(sensor("\"gpu\""), TemperatureSensor::Label("gpu".into()));
+    }
+
+    #[test]
     fn syntax_error_is_a_parse_error() {
         assert!(parse_config("position = \"unterminated").is_err());
         assert!(parse_config("[bar").is_err());
@@ -2771,5 +2831,17 @@ mod tests {
         assert_eq!(resolved, path);
         assert_eq!(config.language.as_deref(), Some("xx-test"));
         cleanup(&path);
+    }
+
+    #[test]
+    fn tempo_first_weekday_overrides_the_locale() {
+        assert_eq!(
+            parse("").unwrap().tempo.resolved_first_weekday(),
+            chrono::Weekday::Mon
+        );
+        let sunday = parse("[tempo]\nfirst_weekday = \"Sunday\"").unwrap().tempo;
+        assert_eq!(sunday.first_weekday, Some(FirstWeekday::Sunday));
+        assert_eq!(sunday.resolved_first_weekday(), chrono::Weekday::Sun);
+        assert!(parse("[tempo]\nfirst_weekday = \"Funday\"").is_err());
     }
 }

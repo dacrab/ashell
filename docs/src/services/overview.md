@@ -20,7 +20,9 @@ Services are the backend layer of ashell. They manage communication with system 
 | Idle Inhibitor | `crates/ashell-services/src/idle_inhibitor.rs` (iced glue in `services/idle_inhibitor.rs`) | Wayland `idle-inhibit-unstable-v1` | Wayland protocol | — |
 | Keyboard Locks | `crates/ashell-services/src/keyboard_locks/` (iced glue in `services/keyboard_locks.rs`) | Keyboard LEDs in sysfs + Wayland `ext-idle-notify-v1` | Polling while the seat is in use + udev | — |
 | Logind | `crates/ashell-services/src/logind.rs` (iced glue in `services/logind.rs`) | systemd-logind | D-Bus | systemd-logind |
+| System Info | `crates/ashell-services/src/system_info.rs` (subscribed to by `modules/system_info.rs`) | sysinfo (`/proc`, `/sys`, hwmon) | Polling on threads of its own | — |
 | Weather | `crates/ashell-services/src/weather.rs` (subscribed to by `modules/tempo/mod.rs`) | Open-Meteo, ip-api.com, Nominatim | HTTPS (plain HTTP for ip-api.com) | — |
+| Updates | `crates/ashell-services/src/updates.rs` (subscribed to by `modules/updates.rs`) | The user's check and update commands | `bash -c`, stdout as lines or a JSON array | — |
 | Throttle | `crates/ashell-services/src/throttle.rs` | (utility) | Stream adapter | — |
 | XDG Icons | `crates/ashell-services/src/xdg_icons.rs` (iced glue in `services/xdg_icons.rs`) | (utility) | XDG icon theme | — |
 
@@ -30,7 +32,8 @@ Services are the backend layer of ashell. They manage communication with system 
 tray and the workspaces module to turn an identifier into a displayable icon.
 Given a name, the `ashell-services` crate resolves the path of an image or SVG
 file via the XDG icon theme, then a `.desktop` index (by `StartupWMClass` and
-file name), then a fuzzy/prefix match against the installed icon set.
+file name), then the installed icon set: first a name that differs only in case
+and separators, then a fuzzy match.
 Notifications use only the theme lookup, `theme_icon_path`.
 
 It returns an `IconFile`, the path tagged as `Image` or `Svg`. The glue in

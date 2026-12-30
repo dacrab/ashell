@@ -52,7 +52,9 @@ ashell-services = { path = "crates/ashell-services", features = [
   "notifications",
   "privacy",
   "serde",
+  "system_info",
   "throttle",
+  "updates",
   "upower",
   "weather",
   "xdg_icons",
@@ -70,7 +72,6 @@ iced_anim = "0.3"
 chrono = { workspace = true, features = ["clock", "serde", "unstable-locales"] }
 hyprland = { git = "https://github.com/romanstingler/hyprland-rs-next", rev = "7d5efed08c7ba28f134d31ff5fe57dba54ea6477" }
 serde = { workspace = true, features = ["derive"] }
-sysinfo = { version = "0.39", features = ["linux-netdevs"] }
 tokio = { workspace = true, features = ["fs", "io-util", "net", "process"] }
 zbus.workspace = true
 log.workspace = true
